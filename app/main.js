@@ -1,0 +1,147 @@
+// Desktop shell for Interactive MP4 Maker and Interactive MP4 Player.
+// One runtime, two programs: the mode comes from the name of the .exe that was started
+// ("Interactive MP4 Maker.exe" / "Interactive MP4 Player.exe") or from --maker / --player.
+const { app, BrowserWindow, dialog, ipcMain, session, shell } = require("electron");
+const fs = require("fs");
+const path = require("path");
+
+const exeName = path.basename(process.execPath).toLowerCase();
+const MODE = process.argv.includes("--maker") || (exeName.includes("maker") && !process.argv.includes("--player")) ? "maker" : "player";
+const TITLE = MODE === "maker" ? "Interactive MP4 Maker" : "Interactive MP4 Player";
+
+app.setName(TITLE);
+app.setAppUserModelId("InteractiveMP4." + MODE); // its own button on the taskbar
+// keep the two programs' settings apart, so they can run side by side
+app.setPath("userData", path.join(app.getPath("appData"), "Interactive MP4", MODE));
+// a video opened by double-clicking a file should start playing right away
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+
+// the file to open, when the program was started with one ("Open with", double-click)
+function fileArg(argv) {
+  for (const a of argv.slice(1)) {
+    if (a.startsWith("-")) continue;
+    try {
+      if (fs.statSync(a).isFile() && !/\.(exe|js|asar)$/i.test(a)) return path.resolve(a);
+    } catch (e) { /* not a file */ }
+  }
+  return null;
+}
+
+let win = null;
+
+// macOS hands over a double-clicked file with an event, not on the command line
+let macFile = null;
+app.on("open-file", (e, file) => {
+  e.preventDefault();
+  macFile = file;
+  if (win && !win.webContents.isLoading()) win.webContents.send("open-path", file);
+});
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: MODE === "maker" ? 1440 : 1280,
+    height: MODE === "maker" ? 880 : 780,
+    minWidth: 820,
+    minHeight: 520,
+    title: TITLE,
+    backgroundColor: "#0a0c1a",
+    icon: path.join(__dirname, MODE + (process.platform === "win32" ? ".ico" : ".png")),
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false, // the preload reads video files from disk
+      additionalArguments: ["--mp4int-mode=" + MODE, "--mp4int-start=" + encodeURIComponent(macFile || fileArg(process.argv) || "")],
+    },
+  });
+  win.setMenu(null);
+  win.once("ready-to-show", () => win.show());
+  win.loadFile(path.join(__dirname, MODE + ".html"));
+  // nothing in these programs needs to open web pages inside the window
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.on("before-input-event", (e, input) => {
+    if (input.type === "keyDown" && input.key === "F12") win.webContents.toggleDevTools();
+  });
+  // the Maker asks before closing with unsaved changes
+  win.webContents.on("will-prevent-unload", (e) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: "question",
+      buttons: ["לצאת בלי לשמור", "ביטול"],
+      defaultId: 1,
+      cancelId: 1,
+      title: TITLE,
+      message: "יש שינויים שלא נשמרו",
+      detail: "אם תצאו עכשיו, השינויים האחרונים יאבדו.",
+    });
+    if (choice === 0) e.preventDefault(); // let the window close
+  });
+  win.on("closed", () => { win = null; });
+}
+
+app.whenReady().then(() => {
+  // "fonts on this computer" in the Maker, and full screen in the Player
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+    callback(["local-fonts", "fullscreen", "media"].includes(permission));
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => ["local-fonts", "fullscreen", "media"].includes(permission));
+  createWindow();
+});
+app.on("window-all-closed", () => app.quit());
+
+// ---------------------------------------------------------------- file services for the window
+
+ipcMain.handle("pick-save", async (event, defaultName) => {
+  const r = await dialog.showSaveDialog(win, {
+    title: "שמירת סרטון אינטראקטיבי",
+    defaultPath: path.join(app.getPath("videos"), defaultName || "video.mp4int"),
+    filters: [{ name: "Interactive MP4", extensions: ["mp4int"] }],
+  });
+  return r.canceled ? null : r.filePath;
+});
+
+// Writes the .mp4int from its parts. A part is either bytes or a range of a file on disk,
+// so the video goes from disk to disk without ever being loaded into memory and without
+// being re-encoded. The file is written under a temporary name and renamed at the end,
+// which makes saving over the file that is currently open safe.
+ipcMain.handle("save", async (event, target, parts) => {
+  const tmp = target + ".saving";
+  const total = parts.reduce((n, p) => n + (p.bytes ? p.bytes.length : p.length), 0);
+  let done = 0;
+  let last = 0;
+  const out = fs.createWriteStream(tmp);
+  const write = (chunk) => new Promise((resolve, reject) => out.write(chunk, (e) => (e ? reject(e) : resolve())));
+  const tick = (n) => {
+    done += n;
+    if (Date.now() - last > 60) {
+      last = Date.now();
+      if (!event.sender.isDestroyed()) event.sender.send("save-progress", total ? done / total : 1);
+    }
+  };
+  try {
+    for (const p of parts) {
+      if (p.bytes) {
+        await write(Buffer.from(p.bytes.buffer, p.bytes.byteOffset, p.bytes.byteLength));
+        tick(p.bytes.length);
+      } else if (p.length > 0) {
+        const input = fs.createReadStream(p.path, { start: p.start, end: p.start + p.length - 1, highWaterMark: 4 << 20 });
+        for await (const chunk of input) {
+          await write(chunk);
+          tick(chunk.length);
+        }
+      }
+    }
+    await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
+    await fs.promises.rename(tmp, target);
+  } catch (e) {
+    out.destroy();
+    await fs.promises.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
+  return true;
+});
