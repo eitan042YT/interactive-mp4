@@ -10,6 +10,7 @@ const arg = (name) => {
 
 contextBridge.exposeInMainWorld("mp4intApp", {
   mode: arg("mode"),
+  defaultLang: arg("lang") || null,
   startPath: decodeURIComponent(arg("start")) || null,
   // the real path of a file the user picked or dropped
   pathFor: (file) => {

@@ -28,7 +28,12 @@ function fileArg(argv) {
 }
 
 let win = null;
-const he = () => app.getLocale().toLowerCase().startsWith("he");
+// this computer's default interface language: one line (he, en, ar, es, fr, ru) in
+// <appData>/Interactive MP4/language.txt; without the file the programs start in English
+function defaultLang() {
+  try { return fs.readFileSync(path.join(app.getPath("appData"), "Interactive MP4", "language.txt"), "utf8").trim().slice(0, 5); } catch (e) { return ""; }
+}
+const he = () => defaultLang() === "he" || app.getLocale().toLowerCase().startsWith("he");
 
 // macOS hands over a double-clicked file with an event, not on the command line
 let macFile = null;
@@ -54,7 +59,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false, // the preload reads video files from disk
-      additionalArguments: ["--mp4int-mode=" + MODE, "--mp4int-start=" + encodeURIComponent(macFile || fileArg(process.argv) || "")],
+      additionalArguments: ["--mp4int-mode=" + MODE, "--mp4int-lang=" + defaultLang(), "--mp4int-start=" + encodeURIComponent(macFile || fileArg(process.argv) || "")],
     },
   });
   win.setMenu(null);
