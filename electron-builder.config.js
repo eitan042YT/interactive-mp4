@@ -12,7 +12,7 @@ module.exports = {
   asar: false, // the app is a handful of small files; the installer script points at the icons
   directories: { app: "app", output: "dist", buildResources: "build" },
   fileAssociations: mode === "player"
-    ? [{ ext: "mp4int", name: "Interactive MP4", description: "Interactive MP4 video", role: "Viewer", icon: "build/player.ico" }]
+    ? [{ ext: "mp4int", name: "Interactive MP4", description: "Interactive MP4 video", role: "Viewer" }]
     : [],
   win: {
     target: [{ target: "nsis", arch: ["x64"] }],
