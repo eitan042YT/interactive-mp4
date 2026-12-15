@@ -1,0 +1,88 @@
+name: Build installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: node build.js
+
+      - name: Package (Windows - Player and Maker in one installer)
+        if: runner.os == 'Windows'
+        run: npx electron-builder --config electron-builder.config.js --win --publish never
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          MP4INT_MODE=player npx electron-builder --config electron-builder.config.js --mac --publish never
+          MP4INT_MODE=maker npx electron-builder --config electron-builder.config.js --mac --publish never
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          MP4INT_MODE=player npx electron-builder --config electron-builder.config.js --linux --publish never
+          MP4INT_MODE=maker npx electron-builder --config electron-builder.config.js --linux --publish never
+
+      - name: Signed build provenance (GitHub attestation)
+        uses: actions/attest-build-provenance@v2
+        continue-on-error: true
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - id: v
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Interactive MP4 ${{ steps.v.outputs.version }}
+          files: out/*
+          body: |
+            **Windows:** `Interactive-MP4-Setup-…-windows.exe` – installs the Player and the Maker.
+            **macOS:** `.dmg` (arm64 = Apple Silicon, x64 = Intel), one for the Player and one for the Maker.
+            **Linux:** `.AppImage` or `.deb`, one for the Player and one for the Maker.
+
+            The installers are not code-signed. Windows SmartScreen: "More info" → "Run anyway".
+            macOS: right-click the app → Open (or System Settings → Privacy & Security → Open Anyway).
