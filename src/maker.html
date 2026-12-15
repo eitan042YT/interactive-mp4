@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive MP4 Maker</title>
+<link rel="stylesheet" href="maker.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><span class="logo">&#9998;</span><span dir="ltr">Interactive MP4 Maker</span></div>
+    <input id="title" type="text" placeholder="שם הסרטון" aria-label="שם הסרטון">
+    <span id="vinfo"></span>
+    <span class="grow"></span>
+    <button id="openBtn" class="btn" type="button">פתיחת וידאו או mp4int</button>
+    <button id="testBtn" class="btn" type="button">&#9654; בדיקה</button>
+    <button id="saveBtn" class="btn primary" type="button">שמירה</button>
+    <button id="saveAsBtn" class="btn" type="button">שמירה בשם</button>
+  </header>
+
+  <div id="main">
+    <section id="work">
+      <div id="stage">
+        <video id="v" playsinline preload="auto"></video>
+        <div id="ov"></div>
+        <div id="drop">
+          <div class="dropin">
+            <div class="dropicon">&#9998;</div>
+            <h1 dir="ltr">Interactive MP4 Maker</h1>
+            <p>גררו לכאן סרטון (או קובץ <b dir="ltr">.mp4int</b> קיים) או לחצו כדי לבחור</p>
+            <p class="small">הסרטון נשמר בתוך הקובץ כמו שהוא, בלי קידוד מחדש ובלי ירידה באיכות</p>
+          </div>
+        </div>
+      </div>
+      <div id="transport" dir="ltr">
+        <button class="ic" type="button" data-step="-1" title="שנייה אחורה">&#171;</button>
+        <button class="ic" type="button" data-frame="-1" title="פריים אחורה">&#8249;</button>
+        <button id="play" class="ic big" type="button" title="נגן / עצור (רווח)">&#9654;</button>
+        <button class="ic" type="button" data-frame="1" title="פריים קדימה">&#8250;</button>
+        <button class="ic" type="button" data-step="1" title="שנייה קדימה">&#187;</button>
+        <span id="time">0:00.00 / 0:00</span>
+        <span class="grow"></span>
+        <span dir="rtl" class="addbtns">
+          <button id="addQ" class="btn primary" type="button">+ שאלה כאן</button>
+          <button id="addC" class="btn" type="button">+ כרטיס תמונה/טקסט כאן</button>
+        </span>
+      </div>
+      <div id="tl" dir="ltr" title="לחצו כדי לדלג בסרטון"><div id="tltrack"><div id="tlfill"></div><div id="tlmarks"></div></div></div>
+    </section>
+
+    <aside id="panel">
+      <nav id="tabs">
+        <button type="button" data-tab="edit" class="on">עצירות</button>
+        <button type="button" data-tab="theme">עיצוב</button>
+        <button type="button" data-tab="fb">משוב וצלילים</button>
+      </nav>
+      <div id="tab-edit" class="tab">
+        <div id="list"></div>
+        <div id="editor"></div>
+      </div>
+      <div id="tab-theme" class="tab" hidden></div>
+      <div id="tab-fb" class="tab" hidden></div>
+    </aside>
+  </div>
+
+  <div id="toast" hidden></div>
+  <div id="progress" hidden><div class="progbox"><div id="progtext">שומר…</div><div class="progtrack"><div id="progbar"></div></div></div></div>
+</div>
+<input id="file" type="file" accept=".mp4int,.mp4,.webm,.mov,.mkv,video/*" hidden>
+<script src="core.js"></script>
+<script src="maker.js"></script>
+</body>
+</html>

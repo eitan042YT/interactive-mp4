@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interactive MP4 Player</title>
+<link rel="stylesheet" href="player.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><span class="logo">&#9654;</span><span dir="ltr">Interactive MP4 Player</span></div>
+    <div id="info"></div>
+    <button id="openBtn" class="btn" type="button">פתיחת קובץ</button>
+  </header>
+  <div id="box">
+    <div id="stage">
+      <video id="v" playsinline preload="auto"></video>
+      <div id="ov"></div>
+      <button id="bigplay" type="button" hidden aria-label="נגן">&#9654;</button>
+      <div id="end" hidden></div>
+      <div id="drop">
+        <div class="dropin">
+          <div class="dropicon">&#9654;</div>
+          <h1 dir="ltr">Interactive MP4 Player</h1>
+          <p>גררו לכאן קובץ <b dir="ltr">.mp4int</b> או לחצו כדי לבחור קובץ</p>
+          <p class="small">הסרטון מוצג באיכות המקורית שלו, בלי קידוד מחדש</p>
+        </div>
+      </div>
+      <div id="err" hidden></div>
+    </div>
+    <div id="bar" dir="ltr">
+      <button id="play" class="ic" type="button" title="נגן / עצור (רווח)">&#9654;</button>
+      <span id="time">0:00 / 0:00</span>
+      <div id="seek" title="לחצו או גררו כדי לדלג"><div id="seektrack"><div id="seekfill"></div><div id="marks"></div></div></div>
+      <button id="mute" class="ic" type="button" title="השתקה (M)">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path id="muteicon" fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+      </button>
+      <input id="vol" type="range" min="0" max="1" step="0.01" value="1" title="עוצמת קול">
+      <button id="fs" class="ic" type="button" title="מסך מלא (F או F11)">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M5 5h6v2H7v4H5V5zm8 0h6v6h-2V7h-4V5zM5 13h2v4h4v2H5v-6zm12 0h2v6h-6v-2h4v-4z"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+<input id="file" type="file" accept=".mp4int,.mp4,.webm,.mov,.mkv,video/*" hidden>
+<script src="core.js"></script>
+<script src="player.js"></script>
+</body>
+</html>
