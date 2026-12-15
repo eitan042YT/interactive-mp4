@@ -1,0 +1,7 @@
+node_modules/
+dist/
+# built by "node build.js"
+app/player.html
+app/maker.html
+Interactive MP4 Player.html
+Interactive MP4 Maker.html

@@ -1,0 +1,18 @@
+{
+  "name": "interactive-mp4",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive MP4 Maker and Player (.mp4int) - videos that stop and ask questions",
+  "author": { "name": "eitan_042 studios", "email": "eitan042YT@users.noreply.github.com" },
+  "homepage": "https://github.com/eitan042YT/interactive-mp4",
+  "scripts": {
+    "build": "node build.js",
+    "start": "node build.js && electron app",
+    "start:maker": "node build.js && electron app --maker",
+    "dist": "node build.js && electron-builder --config electron-builder.config.js --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "26.18.0"
+  }
+}
