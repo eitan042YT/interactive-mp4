@@ -356,9 +356,9 @@
     if (engine) return;
     const t = r2(v.currentTime);
     const it = type === "card"
-      ? { id: "i" + idSeq++, type: "card", time: t, text: "כותרת", body: "", image: null, button: "המשך" }
-      : { id: "i" + idSeq++, type: "question", time: t, text: "השאלה שלך?", body: "", image: null,
-        answers: [{ text: "תשובה 1", correct: true, action: "auto" }, { text: "תשובה 2", correct: false, action: "auto" }] };
+      ? { id: "i" + idSeq++, type: "card", time: t, text: T("כותרת"), body: "", image: null, button: T("המשך") }
+      : { id: "i" + idSeq++, type: "question", time: t, text: T("השאלה שלך?"), body: "", image: null,
+        answers: [{ text: T("תשובה 1"), correct: true, action: "auto" }, { text: T("תשובה 2"), correct: false, action: "auto" }] };
     P.interactions.push(it);
     dirty = true;
     selectIt(it.id, false);
@@ -485,7 +485,7 @@
         box.append(card);
       });
       box.append(button("+ תשובה", function () {
-        it.answers.push({ text: "תשובה " + (it.answers.length + 1), correct: false, action: "auto" });
+        it.answers.push({ text: T("תשובה " + (it.answers.length + 1)), correct: false, action: "auto" });
         changed();
         renderEditor();
       }, "small"));
