@@ -28,6 +28,7 @@ function fileArg(argv) {
 }
 
 let win = null;
+const he = () => app.getLocale().toLowerCase().startsWith("he");
 
 // macOS hands over a double-clicked file with an event, not on the command line
 let macFile = null;
@@ -72,12 +73,12 @@ function createWindow() {
   win.webContents.on("will-prevent-unload", (e) => {
     const choice = dialog.showMessageBoxSync(win, {
       type: "question",
-      buttons: ["לצאת בלי לשמור", "ביטול"],
+      buttons: he() ? ["לצאת בלי לשמור", "ביטול"] : ["Leave without saving", "Cancel"],
       defaultId: 1,
       cancelId: 1,
       title: TITLE,
-      message: "יש שינויים שלא נשמרו",
-      detail: "אם תצאו עכשיו, השינויים האחרונים יאבדו.",
+      message: he() ? "יש שינויים שלא נשמרו" : "There are unsaved changes",
+      detail: he() ? "אם תצאו עכשיו, השינויים האחרונים יאבדו." : "If you leave now, your latest changes will be lost.",
     });
     if (choice === 0) e.preventDefault(); // let the window close
   });
@@ -98,7 +99,7 @@ app.on("window-all-closed", () => app.quit());
 
 ipcMain.handle("pick-save", async (event, defaultName) => {
   const r = await dialog.showSaveDialog(win, {
-    title: "שמירת סרטון אינטראקטיבי",
+    title: he() ? "שמירת סרטון אינטראקטיבי" : "Save interactive video",
     defaultPath: path.join(app.getPath("videos"), defaultName || "video.mp4int"),
     filters: [{ name: "Interactive MP4", extensions: ["mp4int"] }],
   });
