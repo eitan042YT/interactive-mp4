@@ -5,7 +5,13 @@ Videos that stop and ask questions. Two programs:
 - **Interactive MP4 Player** – plays `.mp4int` files. The video pauses at a question; answer with the mouse or the keys 1–4. Space = play/pause, F or F11 = full screen.
 - **Interactive MP4 Maker** – add questions and info cards to any MP4 and save it as `.mp4int` (the video is copied, not re-encoded).
 
-## Presentations after the video
+## Video editing
+
+The Maker joins several videos and cuts them: cut at the playhead (S), delete a clip (Delete), drag a clip to
+move it, drag its edge to trim it, undo (Ctrl+Z). Nothing is re-encoded: the file keeps the original videos
+and a list of clips, and the Player plays them as one video. Parts that were cut out therefore stay inside the file.
+
+## Presentations during or after the video
 
 In the Maker's **Presentation** tab add a share link (Gamma, Google Slides, Canva, Prezi...) or a PowerPoint file. When the video ends the Player shows it:
 links open live inside the Player (internet needed, and the deck must be shared with anyone who has the link); PowerPoint files run as a slide show in the PowerPoint installed on the computer.
