@@ -731,6 +731,41 @@ L.ar = `صحيح!
 التعليقات والأصوات`;
 P.ar = ["$1 توقفات", "أجبت إجابة صحيحة من المحاولة الأولى على $1 من $2 أسئلة", "تم تحميل $1 خطوط من الحاسوب", "تم الحفظ: ", "فشل الحفظ: ", "جارٍ الحفظ… $1%", "يوجد $1 أسئلة لم تُحدَّد فيها إجابة صحيحة. الحفظ على أي حال؟", "تم تنزيل الملف إلى مجلد التنزيلات: ", "إجابة $1"];
 
+// strings added later: Hebrew -> en, es, fr, ru, ar
+const EXTRA = {
+  "קובץ המצגת חסר": ["The presentation file is missing", "Falta el archivo de la presentación", "Le fichier de présentation est manquant", "Файл презентации отсутствует", "ملف العرض مفقود"],
+  "הדפדפן לא יכול להציג קובץ PowerPoint. אפשר להוריד אותו, או לפתוח את הסרטון בתוכנת Interactive MP4 Player.": ["The browser cannot show a PowerPoint file. You can download it, or open the video in the Interactive MP4 Player program.", "El navegador no puede mostrar un archivo de PowerPoint. Puedes descargarlo o abrir el vídeo en el programa Interactive MP4 Player.", "Le navigateur ne peut pas afficher un fichier PowerPoint. Vous pouvez le télécharger ou ouvrir la vidéo dans le programme Interactive MP4 Player.", "Браузер не может показать файл PowerPoint. Его можно скачать или открыть видео в программе Interactive MP4 Player.", "لا يستطيع المتصفح عرض ملف PowerPoint. يمكنك تنزيله أو فتح الفيديو في برنامج Interactive MP4 Player."],
+  "הורדת המצגת": ["Download presentation", "Descargar presentación", "Télécharger la présentation", "Скачать презентацию", "تنزيل العرض"],
+  "המצגת מכילה מאקרו ולכן לא נפתחה": ["The presentation contains macros, so it was not opened", "La presentación contiene macros, por eso no se abrió", "La présentation contient des macros, elle n'a donc pas été ouverte", "Презентация содержит макросы, поэтому не была открыта", "يحتوي العرض على وحدات ماكرو ولذلك لم يُفتح"],
+  "לא נמצאה במחשב תוכנה שמציגה PowerPoint": ["No program that shows PowerPoint files was found on this computer", "No se encontró en el ordenador ningún programa que muestre PowerPoint", "Aucun programme affichant les fichiers PowerPoint n'a été trouvé sur cet ordinateur", "На компьютере не найдена программа для показа PowerPoint", "لم يُعثر على برنامج يعرض ملفات PowerPoint على هذا الحاسوب"],
+  "המצגת נפתחה ב-PowerPoint. בסיום חזרו לכאן.": ["The presentation opened in PowerPoint. Come back here when it ends.", "La presentación se abrió en PowerPoint. Vuelve aquí al terminar.", "La présentation s'est ouverte dans PowerPoint. Revenez ici à la fin.", "Презентация открыта в PowerPoint. По окончании вернитесь сюда.", "فُتح العرض في PowerPoint. عُد إلى هنا عند الانتهاء."],
+  "הצגה שוב": ["Show again", "Mostrar de nuevo", "Afficher à nouveau", "Показать снова", "عرض مرة أخرى"],
+  "לא הצלחתי לפתוח את המצגת": ["Could not open the presentation", "No se pudo abrir la presentación", "Impossible d'ouvrir la présentation", "Не удалось открыть презентацию", "تعذّر فتح العرض"],
+  "+ העלאת קובץ PowerPoint": ["+ Upload PowerPoint file", "+ Subir archivo de PowerPoint", "+ Importer un fichier PowerPoint", "+ Загрузить файл PowerPoint", "+ رفع ملف PowerPoint"],
+  "אפשר להעלות קובץ pptx או ppsx": ["You can upload a pptx or ppsx file", "Puedes subir un archivo pptx o ppsx", "Vous pouvez importer un fichier pptx ou ppsx", "Можно загрузить файл pptx или ppsx", "يمكن رفع ملف pptx أو ppsx"],
+  "קובץ PowerPoint נשמר בתוך קובץ ה-mp4int ומוצג במצב מצגת ב-PowerPoint שבמחשב, עם כל האפקטים והמעברים, גם בלי אינטרנט.": ["A PowerPoint file is saved inside the mp4int file and runs as a slide show in this computer's PowerPoint, with all its effects and transitions, even without internet.", "Un archivo de PowerPoint se guarda dentro del archivo mp4int y se muestra como presentación en el PowerPoint del ordenador, con todos sus efectos y transiciones, incluso sin internet.", "Un fichier PowerPoint est enregistré dans le fichier mp4int et s'affiche en diaporama dans le PowerPoint de l'ordinateur, avec tous ses effets et transitions, même sans internet.", "Файл PowerPoint сохраняется внутри файла mp4int и показывается в PowerPoint на компьютере со всеми эффектами и переходами, даже без интернета.", "يُحفظ ملف PowerPoint داخل ملف mp4int ويُعرض كعرض شرائح في PowerPoint على الحاسوب بكل المؤثرات والانتقالات، حتى بدون إنترنت."],
+  "המצגת הקודמת": ["Previous presentation", "Presentación anterior", "Présentation précédente", "Предыдущая презентация", "العرض السابق"],
+  "המצגת הבאה": ["Next presentation", "Presentación siguiente", "Présentation suivante", "Следующая презентация", "العرض التالي"],
+  "טעינה מחדש": ["Reload", "Recargar", "Recharger", "Загрузить заново", "إعادة التحميل"],
+  "פתיחה בדפדפן": ["Open in browser", "Abrir en el navegador", "Ouvrir dans le navigateur", "Открыть в браузере", "فتح في المتصفح"],
+  "מסך מלא": ["Full screen", "Pantalla completa", "Plein écran", "Во весь экран", "ملء الشاشة"],
+  "סגירת המצגת": ["Close presentation", "Cerrar presentación", "Fermer la présentation", "Закрыть презентацию", "إغلاق العرض"],
+  "פתיחת המצגת": ["Open presentation", "Abrir presentación", "Ouvrir la présentation", "Открыть презентацию", "فتح العرض"],
+  "טוען את המצגת…": ["Loading the presentation…", "Cargando la presentación…", "Chargement de la présentation…", "Загрузка презентации…", "جارٍ تحميل العرض…"],
+  "אי אפשר לטעון את המצגת. בדקו שיש חיבור לאינטרנט ולחצו \"טעינה מחדש\".": ["The presentation could not be loaded. Check the internet connection and click \"Reload\".", "No se pudo cargar la presentación. Comprueba la conexión a internet y haz clic en \"Recargar\".", "Impossible de charger la présentation. Vérifiez la connexion internet et cliquez sur « Recharger ».", "Не удалось загрузить презентацию. Проверьте подключение к интернету и нажмите «Загрузить заново».", "تعذّر تحميل العرض. تحقق من الاتصال بالإنترنت واضغط \"إعادة التحميل\"."],
+  "מצגת": ["Presentation", "Presentación", "Présentation", "Презентация", "عرض"],
+  "מצגת בסוף הסרטון": ["Presentation at the end of the video", "Presentación al final del vídeo", "Présentation à la fin de la vidéo", "Презентация в конце видео", "عرض تقديمي في نهاية الفيديو"],
+  "הדביקו קישור שיתוף למצגת (Gamma, Google Slides, Canva, Prezi, PowerPoint ועוד). כשהסרטון נגמר המצגת עצמה נפתחת בתוך הנגן, עם הפונטים, האפקטים והמעברים שלה.": ["Paste a share link to a presentation (Gamma, Google Slides, Canva, Prezi, PowerPoint and more). When the video ends, the presentation itself opens inside the player, with its own fonts, effects and transitions.", "Pega un enlace para compartir una presentación (Gamma, Google Slides, Canva, Prezi, PowerPoint y más). Cuando termina el vídeo, la propia presentación se abre dentro del reproductor, con sus fuentes, efectos y transiciones.", "Collez un lien de partage vers une présentation (Gamma, Google Slides, Canva, Prezi, PowerPoint, etc.). À la fin de la vidéo, la présentation elle-même s'ouvre dans le lecteur, avec ses polices, effets et transitions.", "Вставьте ссылку на презентацию (Gamma, Google Slides, Canva, Prezi, PowerPoint и другие). Когда видео закончится, сама презентация откроется в плеере со своими шрифтами, эффектами и переходами.", "الصق رابط مشاركة لعرض تقديمي (Gamma وGoogle Slides وCanva وPrezi وPowerPoint وغيرها). عند انتهاء الفيديو يُفتح العرض نفسه داخل المشغّل بخطوطه ومؤثراته وانتقالاته."],
+  "זה לא קישור תקין": ["This is not a valid link", "Este no es un enlace válido", "Ce lien n'est pas valide", "Это некорректная ссылка", "هذا ليس رابطًا صالحًا"],
+  "קישור": ["Link", "Enlace", "Lien", "Ссылка", "رابط"],
+  "שם (לא חובה)": ["Name (optional)", "Nombre (opcional)", "Nom (facultatif)", "Название (необязательно)", "الاسم (اختياري)"],
+  "▶ תצוגת המצגת": ["▶ Preview presentation", "▶ Ver presentación", "▶ Aperçu de la présentation", "▶ Просмотр презентации", "▶ معاينة العرض"],
+  "למעלה": ["Move up", "Subir", "Monter", "Выше", "إلى الأعلى"],
+  "+ הוספת קישור": ["+ Add link", "+ Añadir enlace", "+ Ajouter un lien", "+ Добавить ссылку", "+ إضافة رابط"],
+  "מצגת מקישור נטענת מהאתר שלה, ולכן צריך אינטרנט בזמן ההצגה. ודאו שהשיתוף שלה פתוח לכל מי שיש לו את הקישור.": ["A presentation from a link loads from its own site, so an internet connection is needed while showing it. Make sure it is shared with anyone who has the link.", "La presentación se carga desde su propio sitio, así que hace falta internet al mostrarla. Asegúrate de que esté compartida con cualquiera que tenga el enlace.", "La présentation est chargée depuis son propre site : une connexion internet est nécessaire pendant la projection. Vérifiez qu'elle est partagée avec toute personne disposant du lien.", "Презентация загружается со своего сайта, поэтому при показе нужен интернет. Убедитесь, что доступ открыт всем, у кого есть ссылка.", "يُحمَّل العرض من موقعه، لذلك يلزم اتصال بالإنترنت أثناء العرض. تأكد من أن مشاركته مفتوحة لكل من لديه الرابط."],
+  "יש קישור למצגת שאינו תקין ולכן לא יוצג. לשמור בכל זאת?": ["A presentation link is not valid and will not be shown. Save anyway?", "Un enlace de presentación no es válido y no se mostrará. ¿Guardar de todos modos?", "Un lien de présentation n'est pas valide et ne sera pas affiché. Enregistrer quand même ?", "Одна из ссылок на презентацию некорректна и не будет показана. Всё равно сохранить?", "أحد روابط العروض غير صالح ولن يُعرض. الحفظ على أي حال؟"],
+};
+
 const NAMES = { en: "English", he: "עברית", ar: "العربية", es: "Español", fr: "Français", ru: "Русский" };
 const dict = {};
 for (const lang of Object.keys(L)) {
@@ -739,6 +774,7 @@ for (const lang of Object.keys(L)) {
   if (P[lang].length !== PATTERNS.length) throw new Error(lang + ": patterns");
   dict[lang] = {};
   lines.forEach((line, i) => { if (line !== "-") dict[lang][keys[i]] = line; });
+  for (const he of Object.keys(EXTRA)) dict[lang][he] = EXTRA[he][["en", "es", "fr", "ru", "ar"].indexOf(lang)];
 }
 
 const runtime = fs.readFileSync(path.join(__dirname, "i18n-runtime.js"), "utf8");
