@@ -733,6 +733,14 @@ P.ar = ["$1 توقفات", "أجبت إجابة صحيحة من المحاولة
 
 // strings added later: Hebrew -> en, es, fr, ru, ar
 const EXTRA = {
+  "סוף המצגת": ["End of presentation","Fin de la presentación","Fin de la présentation","Конец презентации","نهاية العرض"],
+  "חזרה למצגת": ["Back to the presentation","Volver a la presentación","Retour à la présentation","Вернуться к презентации","العودة إلى العرض"],
+  "למצגת הבאה": ["Next presentation","Siguiente presentación","Présentation suivante","Следующая презентация","العرض التالي"],
+  "סיום": ["Finish","Finalizar","Terminer","Завершить","إنهاء"],
+  "להמשיך בסרטון": ["Continue the video","Continuar el vídeo","Continuer la vidéo","Продолжить видео","متابعة الفيديو"],
+  "רווח להמשך · חץ אחורה לחזרה למצגת": ["Space to continue · Back arrow to return to the presentation","Espacio para continuar · Flecha atrás para volver a la presentación","Espace pour continuer · Flèche arrière pour revenir à la présentation","Пробел — продолжить · Стрелка назад — вернуться к презентации","مسافة للمتابعة · سهم الرجوع للعودة إلى العرض"],
+  "סיום המצגת": ["End presentation","Terminar presentación","Terminer la présentation","Завершить презентацию","إنهاء العرض"],
+  "הטעינה לוקחת יותר זמן מהרגיל": ["Loading is taking longer than usual","La carga está tardando más de lo normal","Le chargement est plus long que d'habitude","Загрузка идёт дольше обычного","يستغرق التحميل وقتًا أطول من المعتاد"],
   "מצגות": ["Presentations","Presentaciones","Présentations","Презентации","العروض"],
   "הדביקו קישור שיתוף למצגת (Gamma, Google Slides, Canva, Prezi, PowerPoint ועוד). המצגת עצמה נפתחת בתוך הנגן, באמצע הסרטון או אחריו, עם הפונטים, האפקטים והמעברים שלה.": ["Paste a share link to a presentation (Gamma, Google Slides, Canva, Prezi, PowerPoint and more). The presentation itself opens inside the player, in the middle of the video or after it, with its own fonts, effects and transitions.","Pega un enlace para compartir una presentación (Gamma, Google Slides, Canva, Prezi, PowerPoint y más). La presentación se abre dentro del reproductor, en mitad del vídeo o después, con sus propias fuentes, efectos y transiciones.","Collez le lien de partage d'une présentation (Gamma, Google Slides, Canva, Prezi, PowerPoint et autres). La présentation s'ouvre dans le lecteur, au milieu de la vidéo ou après, avec ses polices, effets et transitions.","Вставьте ссылку на презентацию (Gamma, Google Slides, Canva, Prezi, PowerPoint и др.). Она откроется прямо в плеере, посреди видео или после него, со своими шрифтами, эффектами и переходами.","الصقوا رابط مشاركة لعرض تقديمي (Gamma وGoogle Slides وCanva وPrezi وPowerPoint وغيرها). يُفتح العرض نفسه داخل المشغّل، في منتصف الفيديو أو بعده، بخطوطه وتأثيراته وانتقالاته."],
   "או קובץ PowerPoint": ["or a PowerPoint file","o un archivo PowerPoint","ou un fichier PowerPoint","или файл PowerPoint","أو ملف PowerPoint"],
