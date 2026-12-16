@@ -16,6 +16,8 @@ and a list of clips, and the Player plays them as one video. Parts that were cut
 In the Maker's **Presentation** tab add a share link (Gamma, Google Slides, Canva, Prezi...) or a PowerPoint file. When the video ends the Player shows it:
 links open live inside the Player (internet needed, and the deck must be shared with anyone who has the link); PowerPoint files run as a slide show in the PowerPoint installed on the computer.
 
+While a presentation loads, an animation loops until it is ready. After its last slide an "End of presentation" screen appears: the back arrow returns to the slides, Space continues the video (or finishes, if nothing is left).
+
 ## Download
 
 Get the installer for your computer from the [latest release](https://github.com/eitan042YT/interactive-mp4/releases/latest):
