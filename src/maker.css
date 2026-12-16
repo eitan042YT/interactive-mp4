@@ -95,3 +95,5 @@ summary{cursor:pointer;font-weight:700;color:#c5cae9}
 .progbox{width:360px;background:#11152e;border:1px solid #37418a;border-radius:14px;padding:20px;text-align:center}
 .progtrack{height:10px;border-radius:5px;background:#2a3160;margin-top:12px;overflow:hidden;direction:ltr}
 #progbar{height:100%;width:0;background:#e2b646}
+
+.anscard{border:1px solid #2a3160;border-radius:10px;padding:8px 10px;margin:8px 0}

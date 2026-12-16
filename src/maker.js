@@ -26,6 +26,7 @@
       feedback: JSON.parse(JSON.stringify(MP4INT.DEFAULT_FEEDBACK)),
       interactions: [],
       fonts: [],
+      presentations: [],
     };
   }
 
@@ -335,6 +336,75 @@
     t.append(el("p", "hint", "סרטון משוב מתנגן עד הסוף ואז ממשיכים. לתמונה ולסימן ברירת המחדל קובעים את המשך בשניות."));
   }
 
+  // ---------------------------------------------------------------- presentations shown when the video ends
+
+  let slides = null;
+  function openSlides(list) {
+    if (slides) slides.close();
+    v.pause();
+    slides = MP4INT.showPresentations($("#stage"), { list: list, asset: asset, onClose: function () { slides = null; } });
+  }
+  window.__slidesKey = function (key) { if (key === "Escape" && slides) slides.close(); };
+
+  function renderSlides() {
+    const t = $("#tab-pres");
+    t.replaceChildren();
+    t.append(el("h3", null, "מצגת בסוף הסרטון"));
+    t.append(el("p", "hint", "הדביקו קישור שיתוף למצגת (Gamma, Google Slides, Canva, Prezi, PowerPoint ועוד). כשהסרטון נגמר המצגת עצמה נפתחת בתוך הנגן, עם הפונטים, האפקטים והמעברים שלה."));
+    P.presentations.forEach(function (p, i) {
+      const card = el("div", "anscard");
+      const status = el("p", "hint");
+      const check = function () {
+        if (p.file) return void (status.textContent = "✓ PowerPoint  ·  " + (A.get(p.file) || {}).name);
+        const link = MP4INT.presentationLink(p.url);
+        status.textContent = !p.url.trim() ? "" : link ? "✓ " + link.service : "זה לא קישור תקין";
+      };
+      const url = textInput(p.url, function (x) { p.url = x; dirty = true; check(); }, "https://");
+      url.dir = "ltr";
+      if (!p.file) card.append(row("קישור", url));
+      card.append(row("שם (לא חובה)", textInput(p.title, function (x) { p.title = x; dirty = true; })), status);
+      const tools = el("div", "row");
+      tools.append(button("▶ תצוגת המצגת", function () {
+        if (!p.file && !MP4INT.presentationLink(p.url)) return toast("זה לא קישור תקין");
+        openSlides([p]);
+      }, "small"));
+      if (i > 0) tools.append(button("למעלה", function () {
+        P.presentations.splice(i - 1, 0, P.presentations.splice(i, 1)[0]);
+        dirty = true;
+        renderSlides();
+      }, "small"));
+      tools.append(button("מחיקה", function () { P.presentations.splice(i, 1); dirty = true; renderSlides(); }, "small"));
+      card.append(tools);
+      t.append(card);
+      check();
+    });
+    t.append(button("+ הוספת קישור", function () {
+      if (!videoBlob) return toast("קודם פותחים סרטון");
+      P.presentations.push({ url: "", title: "" });
+      renderSlides();
+      const inputs = t.querySelectorAll(".anscard:last-of-type input");
+      if (inputs[0]) inputs[0].focus();
+    }, "primary"));
+    t.append(" ", button("+ העלאת קובץ PowerPoint", async function () {
+      if (!videoBlob) return toast("קודם פותחים סרטון");
+      const f = await pickFile(".pptx,.ppsx");
+      if (!f) return;
+      if (!/\.(pptx|ppsx)$/i.test(f.name)) return toast("אפשר להעלות קובץ pptx או ppsx");
+      // copied now, so the project does not depend on the original file any more
+      const id = addAsset(new Blob([await f.arrayBuffer()], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }), f.name);
+      P.presentations.push({ url: "", file: id, title: f.name.replace(/\.[^.]+$/, "") });
+      dirty = true;
+      renderSlides();
+    }));
+    t.append(el("p", "hint", "קובץ PowerPoint נשמר בתוך קובץ ה-mp4int ומוצג במצב מצגת ב-PowerPoint שבמחשב, עם כל האפקטים והמעברים, גם בלי אינטרנט."));
+    t.append(el("p", "hint", "מצגת מקישור נטענת מהאתר שלה, ולכן צריך אינטרנט בזמן ההצגה. ודאו שהשיתוף שלה פתוח לכל מי שיש לו את הקישור."));
+  }
+
+  v.addEventListener("ended", function () {
+    const list = MP4INT.presentationsOf(P);
+    if (engine && list.length) openSlides(list);
+  });
+
   // ---------------------------------------------------------------- interactions: list, timeline, editor
 
   function selectIt(id, seek) {
@@ -517,7 +587,7 @@
   function showTab(name) {
     activeTab = name;
     document.querySelectorAll("#tabs button").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === name); });
-    ["edit", "theme", "fb"].forEach(function (t) { $("#tab-" + t).hidden = t !== name; });
+    ["edit", "theme", "fb", "pres"].forEach(function (t) { $("#tab-" + t).hidden = t !== name; });
     renderPreview();
   }
   document.querySelectorAll("#tabs button").forEach(function (b) {
@@ -577,6 +647,7 @@
   // ---------------------------------------------------------------- test mode (the same engine the Player uses)
 
   function stopTest() {
+    if (slides) slides.close();
     if (!engine) return;
     engine.destroy();
     engine = null;
@@ -628,6 +699,7 @@
       P.feedback.wrong = MP4INT.feedbackFor(m, "wrong");
       P.interactions = m.interactions || [];
       P.fonts = m.fonts || [];
+      P.presentations = m.presentations || [];
       Object.keys(o.assets).forEach(function (id) {
         const info = (m.assets || {})[id] || {};
         A.set(id, { blob: o.assets[id], name: info.name || id, type: info.type || o.assets[id].type });
@@ -666,6 +738,7 @@
     renderEditor();
     renderTheme();
     renderFeedback();
+    renderSlides();
     renderPreview();
   }
 
@@ -702,6 +775,7 @@
       if (fb.media) used.add(fb.media);
       if (fb.sound && fb.sound !== "default" && fb.sound !== "none") used.add(fb.sound);
     });
+    P.presentations.forEach(function (p) { if (p.file) used.add(p.file); });
     const families = new Set([MP4INT.styleFor(P).font]);
     P.interactions.forEach(function (it) { if (it.style && it.style.font) families.add(it.style.font); });
     const fonts = P.fonts.filter(function (f) { return families.has(f.family); });
@@ -714,6 +788,7 @@
       feedback: P.feedback,
       interactions: P.interactions.slice().sort(byTime),
       fonts: fonts,
+      presentations: P.presentations.filter(function (p) { return p.file || p.url.trim(); }),
       assets: {},
     };
     const blobs = {};
@@ -775,6 +850,7 @@
   async function save(saveAs) {
     if (!videoBlob) return toast("קודם פותחים סרטון");
     stopTest();
+    if (P.presentations.some(function (p) { return !p.file && p.url.trim() && !MP4INT.presentationLink(p.url); }) && !confirm("יש קישור למצגת שאינו תקין ולכן לא יוצג. לשמור בכל זאת?")) return;
     const noCorrect = P.interactions.filter(function (it) { return it.type !== "card" && !(it.answers || []).some(function (a) { return a.correct; }); });
     if (noCorrect.length && !confirm("יש " + noCorrect.length + " שאלות שלא סומנה בהן תשובה נכונה. לשמור בכל זאת?")) return;
     const name = (P.title || "video").replace(/[\\/:*?"<>|]/g, "_") + ".mp4int";
@@ -837,6 +913,7 @@
   renderEditor();
   renderTheme();
   renderFeedback();
+  renderSlides();
 
   if (APP) {
     APP.onProgress(function (f) { progress(f); });

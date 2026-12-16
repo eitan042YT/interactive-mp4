@@ -237,6 +237,17 @@
 .mi-fbmedia{max-width:72%;max-height:62%;border-radius:.6em;animation:mi-pop .3s cubic-bezier(.2,1.25,.4,1)}
 .mi-fbtext{font-size:2.3em;font-weight:700;color:#fff;text-shadow:0 .06em .3em rgba(0,0,0,.7)}
 .mi-preview .mi-ans{cursor:default}
+.mi-pres{position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;background:#000;animation:mi-fade .5s ease-out;pointer-events:auto}
+.mi-presbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 12px;background:#11152e;color:#e8eaf6;font:14px "Segoe UI",Arial,sans-serif;z-index:2}
+.mi-prestitle{flex:1;min-width:60px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mi-presbtn{font:inherit;font-weight:600;color:#e8eaf6;background:#232a52;border:1px solid #3a4480;border-radius:7px;padding:4px 10px;cursor:pointer}
+.mi-presbtn:hover:not(:disabled){filter:brightness(1.25)}
+.mi-presbtn:disabled{opacity:.4;cursor:default}
+.mi-presarea{position:relative;flex:1;min-height:0}
+.mi-presview{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+.mi-presnote{position:absolute;inset:0;display:grid;place-items:center;padding:30px;text-align:center;background:#0a0c1a;color:#c5cae9;font:20px "Segoe UI",Arial,sans-serif}
+:fullscreen .mi-presbar{position:absolute;top:0;left:0;right:0;transform:translateY(calc(-100% + 6px));opacity:0;transition:transform .2s,opacity .2s}
+:fullscreen .mi-presbar:hover,:fullscreen .mi-presbar:focus-within{transform:none;opacity:1}
 @keyframes mi-pop{from{transform:scale(.82);opacity:0}to{transform:none;opacity:1}}
 @keyframes mi-fade{from{opacity:0}to{opacity:1}}
 `;
@@ -475,6 +486,156 @@
     });
   }
 
+  // ------------------------------------------------------------------ live presentations
+
+  // Turns what the user pasted (a share link, an embed link or a whole <iframe> code) into
+  // the address that shows the presentation itself. Returns { url, service } or null.
+  // The presentation stays on its own site, so its fonts, effects and transitions are the real ones.
+  function presentationLink(text) {
+    let s = String(text || "").trim();
+    const frame = /<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']/i.exec(s);
+    if (frame) s = frame[1].replace(/&amp;/g, "&");
+    if (!s || /\s/.test(s)) return null;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = "https://" + s;
+    let u;
+    try { u = new URL(s); } catch (e) { return null; }
+    if (u.protocol === "http:") u.protocol = "https:";
+    if (u.protocol !== "https:" || u.hostname.indexOf(".") < 0 || u.username || u.password) return null;
+    const host = u.hostname.replace(/^www\./, "").toLowerCase();
+    const is = function (h) { return host === h || host.slice(-h.length - 1) === "." + h; };
+    let m;
+    if (is("gamma.app")) {
+      m = /^\/(?:docs|embed|public)\/(?:.*-)?([a-z0-9]+)\/?$/i.exec(u.pathname);
+      // in the desktop app: present mode, one slide at a time (a web page may only embed the deck)
+      const address = global.mp4intApp ? "https://gamma.app/docs/" + (m && m[1]) + "?mode=present" : "https://gamma.app/embed/" + (m && m[1]);
+      return { url: m ? address : u.href, service: "Gamma" };
+    }
+    if (host === "docs.google.com" && /^\/presentation\//.test(u.pathname)) {
+      m = /^\/presentation\/(?:u\/\d+\/)?d\/(e\/)?([\w-]+)/.exec(u.pathname);
+      return { url: m ? "https://docs.google.com/presentation/d/" + (m[1] || "") + m[2] + "/embed?start=false&loop=false" : u.href, service: "Google Slides" };
+    }
+    if (is("canva.com")) {
+      m = /^\/design\/([\w-]+)\/([\w-]+)\/(?:view|edit|watch)/.exec(u.pathname);
+      return { url: m ? "https://www.canva.com/design/" + m[1] + "/" + m[2] + "/view?embed" : u.href, service: "Canva" };
+    }
+    if (is("prezi.com")) {
+      m = /^\/(?:p|view)\/(?:embed\/)?([\w-]+)/.exec(u.pathname);
+      return { url: m ? "https://prezi.com/" + (/^\/view/.test(u.pathname) ? "view/" + m[1] + "/embed" : "p/embed/" + m[1] + "/") : u.href, service: "Prezi" };
+    }
+    if (is("figma.com") && !/^\/embed/.test(u.pathname) && host !== "embed.figma.com") {
+      return { url: "https://www.figma.com/embed?embed_host=share&url=" + encodeURIComponent(u.href), service: "Figma" };
+    }
+    if (is("1drv.ms") || is("onedrive.live.com") || is("sharepoint.com") || is("officeapps.live.com")) return { url: u.href, service: "PowerPoint" };
+    return { url: u.href, service: host };
+  }
+
+  function presentationsOf(manifest) {
+    return ((manifest && manifest.presentations) || []).filter(function (p) { return p && (p.file || presentationLink(p.url)); });
+  }
+
+  // Shows the presentations over the whole video area.
+  // A presentation is a link ({ url }) or a PowerPoint file inside the .mp4int ({ file: asset id }).
+  // o: { list, index, asset(id), onClose(), onFullscreen() }   returns { close(), key(name) }
+  function showPresentations(root, o) {
+    ensureStyles();
+    const list = o.list;
+    let at = Math.max(0, Math.min(o.index || 0, list.length - 1));
+    const inApp = !!global.mp4intApp; // the desktop app shows the site in a <webview>
+    let closed = false;
+    const layer = el("div", "mi-pres");
+    const bar = el("div", "mi-presbar");
+    const area = el("div", "mi-presarea");
+    const title = el("span", "mi-prestitle");
+    title.dir = "auto";
+    const tool = function (text, on) {
+      const b = el("button", "mi-presbtn", text);
+      b.type = "button";
+      b.addEventListener("click", on);
+      return b;
+    };
+    const back = tool("המצגת הקודמת", function () { go(at - 1); });
+    const next = tool("המצגת הבאה", function () { go(at + 1); });
+    bar.append(title);
+    if (list.length > 1) bar.append(back, next);
+    const outside = tool("פתיחה בדפדפן", function () { global.open(presentationLink(list[at].url).url, "_blank", "noopener"); });
+    bar.append(tool("טעינה מחדש", function () { go(at); }), outside);
+    if (o.onFullscreen) bar.append(tool("מסך מלא", o.onFullscreen));
+    bar.append(tool("סגירת המצגת", close));
+    layer.append(bar, area);
+    root.append(layer);
+
+    function go(i) {
+      at = Math.max(0, Math.min(i, list.length - 1));
+      const file = list[at].file ? o.asset(list[at].file) : null;
+      const link = list[at].file ? { service: "PowerPoint" } : presentationLink(list[at].url);
+      outside.hidden = !link.url;
+      title.textContent = (list[at].title || link.service) + (list.length > 1 ? "  ·  " + (at + 1) + "/" + list.length : "");
+      back.disabled = at === 0;
+      next.disabled = at === list.length - 1;
+      const note = el("div", "mi-presnote", "טוען את המצגת…");
+      if (list[at].file) return showFile(file, note);
+      const view = el(inApp ? "webview" : "iframe", "mi-presview");
+      if (inApp) {
+        view.setAttribute("partition", "slides");
+        view.addEventListener("dom-ready", function () { note.remove(); view.focus(); });
+        view.addEventListener("did-fail-load", function (e) {
+          if (!e.isMainFrame || e.errorCode === -3) return; // -3: replaced by another page
+          note.textContent = "אי אפשר לטעון את המצגת. בדקו שיש חיבור לאינטרנט ולחצו \"טעינה מחדש\".";
+          view.remove();
+          area.append(note);
+        });
+      } else {
+        view.allow = "autoplay; fullscreen; encrypted-media";
+        view.allowFullscreen = true;
+        view.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups allow-forms allow-presentation");
+        view.addEventListener("load", function () { note.remove(); view.focus(); });
+      }
+      view.setAttribute("src", link.url);
+      area.replaceChildren(view, note);
+    }
+
+    // A PowerPoint file runs as a slide show in PowerPoint itself, so every effect is the real one.
+    async function showFile(file, note) {
+      const mine = at;
+      area.replaceChildren(note);
+      const say = function (text, label, on) {
+        if (closed || mine !== at) return;
+        const inner = el("div");
+        inner.append(el("p", null, text));
+        if (label) inner.append(tool(label, on));
+        note.replaceChildren(inner);
+      };
+      if (!file) return say("קובץ המצגת חסר");
+      if (!inApp) {
+        return say("הדפדפן לא יכול להציג קובץ PowerPoint. אפשר להוריד אותו, או לפתוח את הסרטון בתוכנת Interactive MP4 Player.", "הורדת המצגת", function () {
+          const a = el("a");
+          a.href = file.url;
+          a.download = file.name;
+          a.click();
+        });
+      }
+      try {
+        const bytes = new Uint8Array(await (await fetch(file.url)).arrayBuffer());
+        const how = await global.mp4intApp.showFile(file.name, bytes);
+        if (how === "macros") say("המצגת מכילה מאקרו ולכן לא נפתחה");
+        else if (how === "none") say("לא נמצאה במחשב תוכנה שמציגה PowerPoint");
+        else say("המצגת נפתחה ב-PowerPoint. בסיום חזרו לכאן.", "הצגה שוב", function () { go(at); });
+      } catch (e) {
+        console.error(e);
+        say("לא הצלחתי לפתוח את המצגת", "הצגה שוב", function () { go(at); });
+      }
+    }
+
+    function close() {
+      if (closed) return;
+      closed = true;
+      layer.remove();
+      if (o.onClose) o.onClose();
+    }
+    go(at);
+    return { close: close };
+  }
+
   // ------------------------------------------------------------------ playback engine
 
   // Watches the video, stops it at every interaction, shows it and carries out the answer.
@@ -672,6 +833,9 @@
     showFeedback: showFeedback,
     playSound: playSound,
     createEngine: createEngine,
+    presentationLink: presentationLink,
+    presentationsOf: presentationsOf,
+    showPresentations: showPresentations,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.MP4INT = api;

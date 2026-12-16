@@ -39,4 +39,5 @@ body{background:#0a0c1a;color:#e8eaf6;font-family:"Segoe UI",Arial,sans-serif;fo
 #box:fullscreen #bar{position:absolute;left:0;right:0;bottom:0;background:rgba(17,21,46,.9)}
 #box:fullscreen.idle #bar{opacity:0;pointer-events:none}
 #box:fullscreen.idle{cursor:none}
+#box.slides #bar{display:none}
 [hidden]{display:none!important}

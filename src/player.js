@@ -8,6 +8,7 @@
   const APP = window.mp4intApp || null; // set when running as the desktop app
   let cur = null;      // { manifest, assets }
   let engine = null;
+  let slides = null;   // the presentation that is open after the video
   let videoURL = null;
   const urls = new Map();
 
@@ -26,6 +27,7 @@
   }
 
   function reset() {
+    if (slides) { const s = slides; slides = null; s.close(); }
     if (engine) engine.destroy();
     engine = null;
     v.pause();
@@ -87,7 +89,7 @@
   // ---------------------------------------------------------------- controls
 
   function togglePlay() {
-    if (!cur || (engine && engine.isActive())) return;
+    if (!cur || slides || (engine && engine.isActive())) return;
     if (!endBox.hidden) return replay();
     if (v.paused) v.play().catch(function () {}); else v.pause();
   }
@@ -121,7 +123,7 @@
     updateTime();
     const title = (cur && cur.manifest.title) || "";
     const count = cur ? (cur.manifest.interactions || []).length : 0;
-    $("#info").textContent = [title, v.videoWidth + "×" + v.videoHeight, count ? count + " עצירות" : "סרטון רגיל"].filter(Boolean).join("  ·  ");
+    $("#info").textContent = [title, v.videoWidth + "×" + v.videoHeight, T(count ? count + " עצירות" : "סרטון רגיל")].filter(Boolean).join("  ·  ");
   });
   v.addEventListener("timeupdate", updateTime);
   v.addEventListener("seeked", updateTime);
@@ -130,6 +132,23 @@
   v.addEventListener("error", function () { if (v.getAttribute("src")) showError("הדפדפן לא מצליח לנגן את הווידאו שבקובץ (ייתכן שהקידוד שלו לא נתמך במחשב הזה)"); });
   v.addEventListener("ended", function () {
     if (!cur) return;
+    showEnd();
+    if (MP4INT.presentationsOf(cur.manifest).length) openSlides();
+  });
+
+  function openSlides() {
+    if (slides || !cur) return;
+    box.classList.add("slides");
+    const mine = MP4INT.showPresentations(stage, {
+      list: MP4INT.presentationsOf(cur.manifest),
+      asset: asset,
+      onFullscreen: toggleFullscreen,
+      onClose: function () { box.classList.remove("slides"); if (slides === mine) slides = null; },
+    });
+    slides = mine;
+  }
+
+  function showEnd() {
     const s = engine ? engine.score() : { total: 0 };
     const inner = MP4INT.el("div", "endin");
     inner.append(MP4INT.el("h2", null, "הסרטון הסתיים"));
@@ -138,9 +157,16 @@
     again.type = "button";
     again.addEventListener("click", replay);
     inner.append(again);
+    if (MP4INT.presentationsOf(cur.manifest).length) {
+      const show = MP4INT.el("button", "btn", "פתיחת המצגת");
+      show.type = "button";
+      show.style.marginInlineStart = "10px";
+      show.addEventListener("click", openSlides);
+      inner.append(show);
+    }
     endBox.replaceChildren(inner);
     endBox.hidden = false;
-  });
+  }
 
   $("#play").addEventListener("click", togglePlay);
   bigplay.addEventListener("click", togglePlay);
@@ -185,8 +211,19 @@
   box.addEventListener("pointermove", wake);
   box.addEventListener("pointerdown", wake);
 
+  // keys while a presentation is open; the desktop app also passes on the ones pressed inside it
+  function slidesKey(key) {
+    if (key === "F11") toggleFullscreen();
+    else if (key === "Escape") {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (slides) slides.close();
+    }
+  }
+  window.__slidesKey = slidesKey;
+
   window.addEventListener("keydown", function (e) {
     if (e.key === "F11") { e.preventDefault(); if (!e.repeat) toggleFullscreen(); return; }
+    if (slides) { slidesKey(e.key); return; } // the other keys belong to the presentation
     if (!cur || e.ctrlKey || e.altKey || e.metaKey) return;
     if (engine && engine.isActive()) return; // the question handles its own keys
     if (e.key === " " || e.key === "k") { e.preventDefault(); togglePlay(); }
