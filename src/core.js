@@ -216,6 +216,8 @@
   const CSS = `
 .mi-root{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:var(--mi-fs,20px);overflow:hidden;pointer-events:auto!important;user-select:none;line-height:1.3}
 .mi-dim{position:absolute;inset:0}
+.mi-vid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.mi-off{opacity:0;pointer-events:none}
 .mi-full{position:absolute;inset:0;background-size:cover;background-position:center}
 .mi-card{position:relative;width:44em;max-width:84%;max-height:90%;box-sizing:border-box;display:flex;animation:mi-pop .3s cubic-bezier(.2,1.25,.4,1);background-size:cover;background-position:center;box-shadow:0 1em 3em rgba(0,0,0,.55);overflow:hidden}
 .mi-fill{position:absolute;inset:0}
@@ -529,8 +531,16 @@
     return { url: u.href, service: host };
   }
 
-  function presentationsOf(manifest) {
+  // A presentation with a "time" is shown in the middle of the video, at that time; the others after it.
+  function validPresentations(manifest) {
     return ((manifest && manifest.presentations) || []).filter(function (p) { return p && (p.file || presentationLink(p.url)); });
+  }
+  const inMiddle = function (p) { return typeof p.time === "number" && isFinite(p.time); };
+  function presentationsOf(manifest) {
+    return validPresentations(manifest).filter(function (p) { return !inMiddle(p); });
+  }
+  function middlePresentations(manifest) {
+    return validPresentations(manifest).filter(inMiddle);
   }
 
   // Shows the presentations over the whole video area.
@@ -636,10 +646,256 @@
     return { close: close };
   }
 
+  // ------------------------------------------------------------------ the video as a list of clips
+
+  // manifest.clips: [{ src, in, out }], played one after another. src: "" is the video at the start
+  // of the file, anything else is the id of an asset that is a video; in / out are seconds in it.
+  // Cutting never touches the video files themselves. Without "clips" the whole video is one clip.
+  function clipsOf(manifest) {
+    const list = ((manifest && manifest.clips) || []).filter(function (c) {
+      return c && isFinite(c.in) && isFinite(c.out) && c.in >= 0 && c.out > c.in && (!c.src || (manifest.assets || {})[c.src]);
+    }).map(function (c) { return { src: c.src || "", in: Number(c.in), out: Number(c.out) }; });
+    return list.length ? list : [{ src: "", in: 0, out: null }]; // out null: until the end of the video
+  }
+
+  // Plays the clips as if they were one video. The result is used like a <video> element
+  // (currentTime, duration, play(), the same events), with times on the joined timeline.
+  // Two elements take turns: while one plays, the other already waits on the first frame of the next clip.
+  function createTimeline(first) {
+    ensureStyles();
+    const second = first.cloneNode(false);
+    second.removeAttribute("id");
+    first.after(second);
+    const bus = new EventTarget();
+    const emit = function (name) { bus.dispatchEvent(new Event(name)); };
+    const none = function () {};
+    const slots = [first, second].map(function (e) { return { el: e, src: null, target: NaN, ready: false, cb: null }; });
+    let act = slots[0], other = slots[1];
+    let clips = [], starts = [], total = NaN, at = 0;
+    let want = false;    // should be playing
+    let moving = null;   // { time } while looking for a place
+    let finished = false, opened = false, urlOf = null;
+
+    function show() {
+      act.el.classList.remove("mi-off");
+      other.el.classList.add("mi-off");
+    }
+    slots.forEach(function (s) { s.el.classList.add("mi-vid"); });
+    show();
+
+    function layout() {
+      starts = [];
+      total = 0;
+      clips.forEach(function (c) { starts.push(total); total += c.out == null ? NaN : c.out - c.in; });
+      if (!clips.length) total = NaN;
+    }
+    const end = function (i) { return clips[i].out == null ? Infinity : clips[i].out; };
+    // clip i runs straight into the next one (a split without anything removed): nothing to switch
+    const joined = function (i) { return clips[i + 1] && clips[i].src === clips[i + 1].src && Math.abs(clips[i].out - clips[i + 1].in) < 0.002; };
+    function find(t) {
+      let i = 0;
+      while (i + 1 < clips.length && t >= starts[i + 1] - 0.0005) i++;
+      return i;
+    }
+
+    // brings an element to a place in a source; cb runs when its picture is there
+    function aim(slot, src, time, cb) {
+      slot.ready = false;
+      slot.cb = cb;
+      slot.target = time;
+      if (slot.src !== src) {
+        slot.src = src;
+        slot.el.src = urlOf(src);
+        slot.el.load();
+      } else if (slot.el.readyState >= 1) slot.el.currentTime = time;
+    }
+    function swap() {
+      const old = act;
+      act = other;
+      other = old;
+      act.target = NaN;
+      other.target = NaN;
+      old.el.pause();
+      show();
+    }
+    function prepare() {
+      let i = at;
+      while (joined(i)) i++;
+      const next = clips[i + 1];
+      if (!next || (other.src === next.src && other.target === next.in)) return;
+      other.el.pause();
+      aim(other, next.src, next.in, null);
+    }
+    function run() {
+      return act.el.play().catch(function (e) {
+        if (e.name === "AbortError") return;
+        want = false;
+        emit("pause");
+        throw e;
+      });
+    }
+    // quiet: the clips follow each other, the viewer did not move
+    function seek(t, quiet) {
+      if (!clips.length) return;
+      t = Math.max(0, Math.min(Number(t) || 0, isFinite(total) ? total : Infinity));
+      at = find(t);
+      finished = false;
+      moving = { time: t };
+      const c = clips[at];
+      const slot = act.src === c.src || act.src === null ? act : other;
+      act.cb = other.cb = null; // an earlier search that is still on its way no longer counts
+      if (slot !== act) act.el.pause();
+      if (!quiet) emit("seeking");
+      aim(slot, c.src, c.in + (t - starts[at]), function () {
+        if (slot !== act) swap();
+        act.target = NaN;
+        moving = null;
+        if (want) run().catch(none);
+        prepare();
+        emit("timeupdate");
+        if (!quiet) emit("seeked");
+      });
+    }
+    function tick() {
+      if (!want || moving || !clips.length) return;
+      if (act.el.currentTime < end(at) - 0.004 && !act.el.ended) return;
+      if (at === clips.length - 1) {
+        want = false;
+        finished = true;
+        act.el.pause();
+        emit("timeupdate");
+        emit("pause");
+        emit("ended");
+        return;
+      }
+      const same = joined(at);
+      at++;
+      if (same) return;
+      const c = clips[at];
+      if (other.ready && other.src === c.src && other.target === c.in) {
+        swap();
+        run().catch(none);
+        prepare();
+      } else seek(starts[at], true);
+    }
+    (function loop() { requestAnimationFrame(loop); tick(); })();
+
+    slots.forEach(function (slot) {
+      const e = slot.el;
+      e.addEventListener("loadedmetadata", function () {
+        if (slot.src === null) return;
+        clips.forEach(function (c) { if (c.out == null && c.src === slot.src) c.out = e.duration; });
+        layout();
+        e.currentTime = isNaN(slot.target) ? 0 : slot.target;
+        if (!opened) {
+          opened = true;
+          emit("loadedmetadata");
+        }
+      });
+      e.addEventListener("seeked", function () {
+        if (e.seeking || slot.src === null) return;
+        slot.ready = true;
+        const cb = slot.cb;
+        slot.cb = null;
+        if (cb) cb();
+      });
+      e.addEventListener("timeupdate", function () {
+        if (slot !== act || moving) return;
+        tick();
+        emit("timeupdate");
+      });
+      e.addEventListener("pause", function () { // paused from outside (media keys, for example)
+        if (slot !== act || moving || !want || !e.paused || e.ended) return;
+        want = false;
+        emit("pause");
+      });
+      e.addEventListener("error", function () {
+        if (slot.src === null || (slot !== act && !slot.cb)) return;
+        moving = null;
+        if (want) { want = false; emit("pause"); }
+        emit("error");
+      });
+      ["click", "dblclick"].forEach(function (n) { e.addEventListener(n, function () { emit(n); }); });
+    });
+
+    function unload() {
+      want = false;
+      finished = false;
+      moving = null;
+      clips = [];
+      layout();
+      slots.forEach(function (s) {
+        s.src = null;
+        s.cb = null;
+        s.ready = false;
+        s.target = NaN;
+        s.el.pause();
+        s.el.removeAttribute("src");
+        s.el.load();
+      });
+    }
+
+    return {
+      // url(src) gives the address of a source
+      open: function (list, url) {
+        unload();
+        urlOf = url;
+        opened = false;
+        at = 0;
+        clips = list.map(function (c) { return Object.assign({}, c); });
+        layout();
+        seek(0, true);
+      },
+      // the clips changed (the Maker): carry on from this time
+      update: function (list, time) {
+        this.pause();
+        clips = list.map(function (c) { return Object.assign({}, c); });
+        layout();
+        other.target = NaN;
+        seek(time);
+      },
+      unload: unload,
+      play: function () {
+        if (!clips.length) return Promise.resolve();
+        if (finished || (isFinite(total) && this.currentTime >= total - 0.01)) seek(0);
+        if (!want) {
+          want = true;
+          emit("play");
+        }
+        return moving ? Promise.resolve() : run();
+      },
+      pause: function () {
+        act.el.pause();
+        if (!want) return;
+        want = false;
+        emit("pause");
+      },
+      get currentTime() {
+        if (!clips.length) return 0;
+        if (moving) return moving.time;
+        if (finished && isFinite(total)) return total;
+        return starts[at] + Math.max(0, Math.min(act.el.currentTime - clips[at].in, end(at) - clips[at].in));
+      },
+      set currentTime(t) { seek(t); },
+      get duration() { return total; },
+      get paused() { return !want; },
+      get seeking() { return !!moving; },
+      get readyState() { return moving ? 1 : act.el.readyState; },
+      get videoWidth() { return act.el.videoWidth; },
+      get videoHeight() { return act.el.videoHeight; },
+      get volume() { return first.volume; },
+      set volume(x) { first.volume = second.volume = x; emit("volumechange"); },
+      get muted() { return first.muted; },
+      set muted(x) { first.muted = second.muted = x; emit("volumechange"); },
+      addEventListener: bus.addEventListener.bind(bus),
+      removeEventListener: bus.removeEventListener.bind(bus),
+    };
+  }
+
   // ------------------------------------------------------------------ playback engine
 
   // Watches the video, stops it at every interaction, shows it and carries out the answer.
-  // o: { video, root, ctx: { manifest, asset(id) }, onState({active}), from }
+  // o: { video, root, ctx: { manifest, asset(id) }, onState({active}), from, openSlides(presentation, done) }
   // "from": start watching from this time (the Maker tests from the middle of the video).
   function createEngine(o) {
     const video = o.video;
@@ -660,8 +916,12 @@
     const done = new Set();
 
     function sorted() {
-      return ((ctx.manifest && ctx.manifest.interactions) || []).slice().sort(function (a, b) { return a.time - b.time; });
+      return ((ctx.manifest && ctx.manifest.interactions) || []).concat(o.openSlides ? middlePresentations(ctx.manifest) : [])
+        .sort(function (a, b) { return a.time - b.time; });
     }
+    const isSlides = function (it) { return ((ctx.manifest && ctx.manifest.presentations) || []).indexOf(it) >= 0; };
+    // a stop placed on the very end of the video comes just before it, while the video still runs
+    const due = function (it) { return isFinite(video.duration) ? Math.min(it.time, Math.max(0, video.duration - 0.1)) : it.time; };
     function notify() {
       if (o.onState) o.onState({ active: active });
     }
@@ -679,7 +939,7 @@
         prev = now;
         return;
       }
-      const hits = sorted().filter(function (it) { return it.time > prev && it.time <= now && !done.has(it); });
+      const hits = sorted().filter(function (it) { return due(it) > prev && due(it) <= now && !done.has(it); });
       prev = now;
       if (hits.length) {
         queue = hits;
@@ -693,10 +953,16 @@
       busy = false;
       video.pause();
       // show exactly the frame the interaction was placed on
-      if (Math.abs(video.currentTime - active.time) > 0.04) {
-        try { video.currentTime = active.time; } catch (e) {}
+      if (Math.abs(video.currentTime - due(active)) > 0.04) {
+        try { video.currentTime = due(active); } catch (e) {}
       }
       notify();
+      if (isSlides(active)) {
+        const it = active;
+        clear(root);
+        o.openSlides(it, function () { if (!dead && active === it) finish("continue"); });
+        return;
+      }
       show();
     }
 
@@ -766,6 +1032,7 @@
     function onKey(e) {
       if (!active || busy || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      if (isSlides(active)) return;
       if (active.type === "card") {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -835,6 +1102,9 @@
     createEngine: createEngine,
     presentationLink: presentationLink,
     presentationsOf: presentationsOf,
+    middlePresentations: middlePresentations,
+    clipsOf: clipsOf,
+    createTimeline: createTimeline,
     showPresentations: showPresentations,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -2,13 +2,13 @@
 (function () {
   "use strict";
   const $ = function (s) { return document.querySelector(s); };
-  const v = $("#v"), ov = $("#ov"), box = $("#box"), stage = $("#stage"), bar = $("#bar");
+  const v = MP4INT.createTimeline($("#v")), ov = $("#ov"), box = $("#box"), stage = $("#stage"), bar = $("#bar");
   const drop = $("#drop"), fileInput = $("#file"), endBox = $("#end"), errBox = $("#err"), bigplay = $("#bigplay");
 
   const APP = window.mp4intApp || null; // set when running as the desktop app
   let cur = null;      // { manifest, assets }
   let engine = null;
-  let slides = null;   // the presentation that is open after the video
+  let slides = null;   // the presentation that is open
   let videoURL = null;
   const urls = new Map();
 
@@ -30,9 +30,7 @@
     if (slides) { const s = slides; slides = null; s.close(); }
     if (engine) engine.destroy();
     engine = null;
-    v.pause();
-    v.removeAttribute("src");
-    v.load();
+    v.unload();
     if (videoURL && videoURL.indexOf("blob:") === 0) URL.revokeObjectURL(videoURL);
     urls.forEach(function (u) { URL.revokeObjectURL(u); });
     urls.clear();
@@ -60,7 +58,11 @@
       if (await MP4INT.isMp4int(file)) {
         cur = await MP4INT.open(file);
         video = cur.video;
-        for (const id of Object.keys(cur.assets)) cur.assets[id] = await MP4INT.toBlob(cur.assets[id]);
+        const clipSources = MP4INT.clipsOf(cur.manifest).map(function (c) { return c.src; });
+        for (const id of Object.keys(cur.assets)) {
+          // the other videos are played straight from their place in the file
+          if (!(cur.assets[id].path && clipSources.includes(id))) cur.assets[id] = await MP4INT.toBlob(cur.assets[id]);
+        }
         await MP4INT.loadFonts(cur.manifest, cur.assets);
       } else {
         // an ordinary video: it simply plays, without questions
@@ -74,12 +76,17 @@
     }
     drop.hidden = true;
     videoURL = file.path ? APP.fileURL(file.path) : URL.createObjectURL(video);
-    v.src = videoURL;
+    v.open(MP4INT.clipsOf(cur.manifest), function (src) {
+      if (!src) return videoURL;
+      const a = cur.assets[src];
+      return a.path ? APP.rangeURL(a.path, a.start, a.size, a.type) : asset(src).url;
+    });
     engine = MP4INT.createEngine({
       video: v,
       root: ov,
       ctx: { manifest: cur.manifest, asset: asset },
       onState: function (s) { bar.classList.toggle("locked", !!s.active); },
+      openSlides: function (p, done) { openSlides([p], done); },
     });
     document.title = (cur.manifest.title || file.name) + " – Interactive MP4 Player";
     // the video waits on its first frame: Space (or the big button) starts it
@@ -111,8 +118,9 @@
     const marks = $("#marks");
     marks.replaceChildren();
     if (!cur || !isFinite(v.duration) || !v.duration) return;
-    (cur.manifest.interactions || []).forEach(function (it) {
-      const m = MP4INT.el("div", "mark" + (it.type === "card" ? " card" : ""));
+    const pres = MP4INT.middlePresentations(cur.manifest);
+    (cur.manifest.interactions || []).concat(pres).forEach(function (it) {
+      const m = MP4INT.el("div", "mark" + (it.type === "card" ? " card" : pres.includes(it) ? " pres" : ""));
       m.style.left = Math.min(100, (it.time / v.duration) * 100) + "%";
       marks.append(m);
     });
@@ -122,28 +130,29 @@
     drawMarks();
     updateTime();
     const title = (cur && cur.manifest.title) || "";
-    const count = cur ? (cur.manifest.interactions || []).length : 0;
+    const count = cur ? (cur.manifest.interactions || []).length + MP4INT.middlePresentations(cur.manifest).length : 0;
     $("#info").textContent = [title, v.videoWidth + "×" + v.videoHeight, T(count ? count + " עצירות" : "סרטון רגיל")].filter(Boolean).join("  ·  ");
   });
   v.addEventListener("timeupdate", updateTime);
   v.addEventListener("seeked", updateTime);
   v.addEventListener("play", function () { $("#play").innerHTML = "&#10074;&#10074;"; bigplay.hidden = true; endBox.hidden = true; });
   v.addEventListener("pause", function () { $("#play").innerHTML = "&#9654;"; });
-  v.addEventListener("error", function () { if (v.getAttribute("src")) showError("הדפדפן לא מצליח לנגן את הווידאו שבקובץ (ייתכן שהקידוד שלו לא נתמך במחשב הזה)"); });
+  v.addEventListener("error", function () { showError("הדפדפן לא מצליח לנגן את הווידאו שבקובץ (ייתכן שהקידוד שלו לא נתמך במחשב הזה)"); });
   v.addEventListener("ended", function () {
     if (!cur) return;
     showEnd();
     if (MP4INT.presentationsOf(cur.manifest).length) openSlides();
   });
 
-  function openSlides() {
+  // without a list: the ones that come after the video
+  function openSlides(only, done) {
     if (slides || !cur) return;
     box.classList.add("slides");
     const mine = MP4INT.showPresentations(stage, {
-      list: MP4INT.presentationsOf(cur.manifest),
+      list: only || MP4INT.presentationsOf(cur.manifest),
       asset: asset,
       onFullscreen: toggleFullscreen,
-      onClose: function () { box.classList.remove("slides"); if (slides === mine) slides = null; },
+      onClose: function () { box.classList.remove("slides"); if (slides === mine) slides = null; if (done) done(); },
     });
     slides = mine;
   }
@@ -161,7 +170,7 @@
       const show = MP4INT.el("button", "btn", "פתיחת המצגת");
       show.type = "button";
       show.style.marginInlineStart = "10px";
-      show.addEventListener("click", openSlides);
+      show.addEventListener("click", function () { openSlides(); });
       inner.append(show);
     }
     endBox.replaceChildren(inner);
@@ -249,7 +258,7 @@
     if (f) openFile(f);
   });
 
-  window.__player = { openFile: openFile, openPath: openPath };
+  window.__player = { openFile: openFile, openPath: openPath, video: v };
   if (APP) {
     APP.onOpenPath(openPath);
     if (APP.startPath) openPath(APP.startPath);

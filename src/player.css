@@ -34,6 +34,7 @@ body{background:#0a0c1a;color:#e8eaf6;font-family:"Segoe UI",Arial,sans-serif;fo
 #marks{position:absolute;inset:0}
 .mark{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#fff;border:2px solid #2b3c9c}
 .mark.card{border-radius:2px}
+.mark.pres{border-radius:2px;background:#e2b646}
 #vol{width:90px;accent-color:#e2b646}
 #bar.locked #seek,#bar.locked #play{opacity:.4;pointer-events:none}
 #box:fullscreen #bar{position:absolute;left:0;right:0;bottom:0;background:rgba(17,21,46,.9)}

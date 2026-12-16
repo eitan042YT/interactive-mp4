@@ -44,9 +44,25 @@
         <span class="addbtns">
           <button id="addQ" class="btn primary" type="button">+ שאלה כאן</button>
           <button id="addC" class="btn" type="button">+ כרטיס תמונה/טקסט כאן</button>
+          <button id="addP" class="btn" type="button">+ מצגת כאן</button>
         </span>
       </div>
-      <div id="tl" dir="ltr" title="לחצו כדי לדלג בסרטון"><div id="tltrack"><div id="tlfill"></div><div id="tlmarks"></div></div></div>
+      <div id="cutbar" dir="ltr">
+        <button id="undo" class="btn small" type="button" title="ביטול (Ctrl+Z)">&#8630;</button>
+        <button id="redo" class="btn small" type="button" title="ביצוע שוב (Ctrl+Y)">&#8631;</button>
+        <span class="sep"></span>
+        <button id="cut" class="btn small primary" type="button" title="חיתוך הקטע במקום שבו הנגן עומד (S)">חיתוך כאן</button>
+        <button id="trimIn" class="btn small" type="button" title="מוחק מתחילת הקטע ועד המקום שבו הנגן עומד">מחיקת מה שלפני</button>
+        <button id="trimOut" class="btn small" type="button" title="מוחק מהמקום שבו הנגן עומד ועד סוף הקטע">מחיקת מה שאחרי</button>
+        <button id="delClip" class="btn small danger" type="button" title="מחיקת הקטע המסומן (Delete)">מחיקת הקטע</button>
+        <span class="sep"></span>
+        <button id="clipL" class="btn small" type="button" title="הזזת הקטע אחורה">&#9664;</button>
+        <button id="clipR" class="btn small" type="button" title="הזזת הקטע קדימה">&#9654;</button>
+        <button id="addClip" class="btn small primary" type="button" title="הוספת סרטון אחרי הקטע המסומן, או בסוף">+ הוספת סרטון</button>
+        <span class="grow"></span>
+        <input id="zoom" type="range" min="1" max="20" step="0.25" value="1" title="הגדלת ציר הזמן">
+      </div>
+      <div id="tl" dir="ltr"><div id="tlin"><div id="tltrack" title="לחצו כדי לדלג בסרטון"><div id="tlfill"></div><div id="tlmarks"></div></div><div id="clips"></div><div id="tlhead"></div></div></div>
     </section>
 
     <aside id="panel">

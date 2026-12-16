@@ -3,7 +3,7 @@
   "use strict";
   const $ = function (s, r) { return (r || document).querySelector(s); };
   const el = MP4INT.el;
-  const v = $("#v"), ov = $("#ov"), app = $("#app");
+  const v = MP4INT.createTimeline($("#v")), ov = $("#ov"), app = $("#app");
 
   const SAFE_FONTS = ["Segoe UI", "Arial", "Tahoma", "David", "Miriam", "Narkisim", "Gisha", "Times New Roman", "Georgia",
     "Verdana", "Trebuchet MS", "Courier New", "Impact", "Comic Sans MS"];
@@ -14,7 +14,8 @@
   let savedPath = null;      // desktop app: the .mp4int this project was opened from or saved to
   let P = fresh();           // the project: title, theme, feedback, interactions, fonts
   const A = new Map();       // asset id -> { blob, name, type, url }
-  let videoBlob = null, videoName = "", videoType = "video/mp4", videoURL = null, fileHandle = null;
+  const S = new Map();       // the videos the clips are cut from (see "the video editor")
+  let fileHandle = null, selClip = null, srcSeq = 1, clipSeq = 1;
   let selId = null, dirty = false, engine = null, assetSeq = 1, idSeq = 1, localFonts = null, activeTab = "edit";
 
   const ctx = { get manifest() { return P; }, asset: asset };
@@ -24,6 +25,7 @@
       title: "",
       theme: Object.assign({}, MP4INT.DEFAULT_THEME),
       feedback: JSON.parse(JSON.stringify(MP4INT.DEFAULT_FEEDBACK)),
+      clips: [],
       interactions: [],
       fonts: [],
       presentations: [],
@@ -87,6 +89,7 @@
 
   function changed() {
     dirty = true;
+    record(true);
     renderList();
     renderTimeline();
     renderPreview();
@@ -339,18 +342,42 @@
   // ---------------------------------------------------------------- presentations shown when the video ends
 
   let slides = null;
-  function openSlides(list) {
+  function openSlides(list, done) {
     if (slides) slides.close();
     v.pause();
-    slides = MP4INT.showPresentations($("#stage"), { list: list, asset: asset, onClose: function () { slides = null; } });
+    slides = MP4INT.showPresentations($("#stage"), { list: list, asset: asset, onClose: function () { slides = null; if (done) done(); } });
+  }
+
+  // a new presentation in the middle of the video, at the playhead; what it shows is chosen in the tab
+  function addSlidesHere() {
+    if (!hasVideo()) return toast("קודם פותחים סרטון");
+    if (engine) return;
+    v.pause();
+    P.presentations.push({ url: "", title: "", time: r2(v.currentTime) });
+    changed();
+    renderSlides();
+    showTab("pres");
+    const cards = document.querySelectorAll("#tab-pres .anscard");
+    const card = cards[cards.length - 1];
+    card.scrollIntoView({ block: "nearest" });
+    card.querySelector("input[type=text]").focus();
+  }
+
+  async function pickSlidesFile() {
+    const f = await pickFile(".pptx,.ppsx");
+    if (!f) return null;
+    if (!/\.(pptx|ppsx)$/i.test(f.name)) return void toast("אפשר להעלות קובץ pptx או ppsx");
+    // copied now, so the project does not depend on the original file any more
+    const id = addAsset(new Blob([await f.arrayBuffer()], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }), f.name);
+    return { id: id, title: f.name.replace(/\.[^.]+$/, "") };
   }
   window.__slidesKey = function (key) { if (key === "Escape" && slides) slides.close(); };
 
   function renderSlides() {
     const t = $("#tab-pres");
     t.replaceChildren();
-    t.append(el("h3", null, "מצגת בסוף הסרטון"));
-    t.append(el("p", "hint", "הדביקו קישור שיתוף למצגת (Gamma, Google Slides, Canva, Prezi, PowerPoint ועוד). כשהסרטון נגמר המצגת עצמה נפתחת בתוך הנגן, עם הפונטים, האפקטים והמעברים שלה."));
+    t.append(el("h3", null, "מצגות"));
+    t.append(el("p", "hint", "הדביקו קישור שיתוף למצגת (Gamma, Google Slides, Canva, Prezi, PowerPoint ועוד). המצגת עצמה נפתחת בתוך הנגן, באמצע הסרטון או אחריו, עם הפונטים, האפקטים והמעברים שלה."));
     P.presentations.forEach(function (p, i) {
       const card = el("div", "anscard");
       const status = el("p", "hint");
@@ -361,7 +388,22 @@
       };
       const url = textInput(p.url, function (x) { p.url = x; dirty = true; check(); }, "https://");
       url.dir = "ltr";
-      if (!p.file) card.append(row("קישור", url));
+      if (!p.file) card.append(row("קישור", url, button("או קובץ PowerPoint", async function () {
+        const f = await pickSlidesFile();
+        if (!f) return;
+        p.file = f.id;
+        p.url = "";
+        p.title = p.title || f.title;
+        changed();
+        renderSlides();
+      }, "small")));
+      const middle = typeof p.time === "number";
+      card.append(row("מתי להציג", selectInput([["end", "אחרי הסרטון"], ["middle", "באמצע הסרטון"]], middle ? "middle" : "end", function (x) {
+        if (x === "middle") p.time = r2(v.currentTime); else delete p.time;
+        changed();
+        renderSlides();
+      })));
+      if (middle) card.append(timeRow("זמן ההצגה", p.time, function (t) { p.time = t; changed(); }));
       card.append(row("שם (לא חובה)", textInput(p.title, function (x) { p.title = x; dirty = true; })), status);
       const tools = el("div", "row");
       tools.append(button("▶ תצוגת המצגת", function () {
@@ -370,30 +412,28 @@
       }, "small"));
       if (i > 0) tools.append(button("למעלה", function () {
         P.presentations.splice(i - 1, 0, P.presentations.splice(i, 1)[0]);
-        dirty = true;
+        changed();
         renderSlides();
       }, "small"));
-      tools.append(button("מחיקה", function () { P.presentations.splice(i, 1); dirty = true; renderSlides(); }, "small"));
+      tools.append(button("מחיקה", function () { P.presentations.splice(i, 1); changed(); renderSlides(); }, "small"));
       card.append(tools);
       t.append(card);
       check();
     });
     t.append(button("+ הוספת קישור", function () {
-      if (!videoBlob) return toast("קודם פותחים סרטון");
+      if (!hasVideo()) return toast("קודם פותחים סרטון");
       P.presentations.push({ url: "", title: "" });
+      changed();
       renderSlides();
       const inputs = t.querySelectorAll(".anscard:last-of-type input");
       if (inputs[0]) inputs[0].focus();
     }, "primary"));
     t.append(" ", button("+ העלאת קובץ PowerPoint", async function () {
-      if (!videoBlob) return toast("קודם פותחים סרטון");
-      const f = await pickFile(".pptx,.ppsx");
+      if (!hasVideo()) return toast("קודם פותחים סרטון");
+      const f = await pickSlidesFile();
       if (!f) return;
-      if (!/\.(pptx|ppsx)$/i.test(f.name)) return toast("אפשר להעלות קובץ pptx או ppsx");
-      // copied now, so the project does not depend on the original file any more
-      const id = addAsset(new Blob([await f.arrayBuffer()], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }), f.name);
-      P.presentations.push({ url: "", file: id, title: f.name.replace(/\.[^.]+$/, "") });
-      dirty = true;
+      P.presentations.push({ url: "", file: f.id, title: f.title });
+      changed();
       renderSlides();
     }));
     t.append(el("p", "hint", "קובץ PowerPoint נשמר בתוך קובץ ה-mp4int ומוצג במצב מצגת ב-PowerPoint שבמחשב, עם כל האפקטים והמעברים, גם בלי אינטרנט."));
@@ -405,12 +445,502 @@
     if (engine && list.length) openSlides(list);
   });
 
+  // ---------------------------------------------------------------- the video editor: sources and clips
+
+  // S: source id -> { blob, name, type, url, duration, width, height }. P.clips: [{ id, src, in, out }].
+  // Cutting only changes the list of clips. The videos themselves are never touched or re-encoded.
+  const MIN_CLIP = 0.1;
+  const hasVideo = function () { return P.clips.length > 0; };
+  const clipLen = function (c) { return c.out == null ? 0 : c.out - c.in; };
+  const clipById = function (id) { return P.clips.find(function (c) { return c.id === id; }) || null; };
+  const copyClips = function () { return P.clips.map(function (c) { return Object.assign({}, c); }); };
+  function clipStarts(list) {
+    let t = 0;
+    return list.map(function (c) { const s = t; t += clipLen(c); return s; });
+  }
+  function clipAt(t) {
+    const starts = clipStarts(P.clips);
+    let i = 0;
+    while (i + 1 < P.clips.length && t >= starts[i + 1] - 0.0005) i++;
+    return i;
+  }
+
+  function sourceURL(id) {
+    const s = S.get(id);
+    if (!s.url) {
+      const b = s.blob;
+      if (b.path) s.url = b.start === 0 ? APP.fileURL(b.path) : APP.rangeURL(b.path, b.start, b.size, s.type);
+      else s.url = URL.createObjectURL(b.type ? b : b.slice(0, b.size, s.type));
+    }
+    return s.url;
+  }
+
+  function clearSources() {
+    v.unload();
+    thumbs.clear();
+    S.forEach(function (s) { if (s.url && s.url.indexOf("blob:") === 0) URL.revokeObjectURL(s.url); });
+    S.clear();
+    srcSeq = 1;
+  }
+
+  // length and size of a video; null if this computer cannot play it
+  function probe(url) {
+    return new Promise(function (resolve) {
+      const p = document.createElement("video");
+      p.preload = "metadata";
+      p.muted = true;
+      let over = false;
+      const end = function (ok) {
+        if (over) return;
+        over = true;
+        const r = ok ? { duration: p.duration, width: p.videoWidth, height: p.videoHeight } : null;
+        p.removeAttribute("src");
+        p.load();
+        resolve(r);
+      };
+      p.addEventListener("loadedmetadata", function () {
+        if (isFinite(p.duration)) return end(true);
+        // a recording without a length in its header: looking for its end reveals it
+        p.addEventListener("durationchange", function () { if (isFinite(p.duration)) end(true); });
+        p.currentTime = 1e10;
+      });
+      p.addEventListener("error", function () { end(false); });
+      setTimeout(function () { end(false); }, 20000);
+      p.src = url;
+    });
+  }
+
+  async function addSource(blob, name, type, id) {
+    if (!id) id = "s" + srcSeq++;
+    const s = { blob: blob, name: name, type: type || mimeFor(name, "video/mp4"), url: null, duration: 0, width: 0, height: 0 };
+    S.set(id, s);
+    Object.assign(s, await probe(sourceURL(id)) || {});
+    return id;
+  }
+
+  // small pictures from the videos, for the clips on the timeline
+  const thumbs = (function () {
+    const cache = new Map();
+    const p = document.createElement("video");
+    p.muted = true;
+    p.preload = "auto";
+    let queue = [], job = null, src = null;
+    function next() {
+      if (job || !queue.length) return;
+      job = queue.shift();
+      if (!S.has(job.src)) { job = null; return next(); }
+      if (src !== job.src) {
+        src = job.src;
+        p.src = sourceURL(src);
+        p.load();
+      } else if (p.readyState >= 1) p.currentTime = job.time;
+    }
+    p.addEventListener("loadedmetadata", function () { if (job) p.currentTime = job.time; });
+    p.addEventListener("seeked", function () {
+      if (!job || p.seeking) return;
+      const c = document.createElement("canvas");
+      c.height = 45;
+      c.width = Math.max(8, Math.round(45 * (p.videoWidth / p.videoHeight || 16 / 9)));
+      c.getContext("2d").drawImage(p, 0, 0, c.width, c.height);
+      cache.set(job.key, c);
+      const done = job;
+      job = null;
+      done.cb(c);
+      next();
+    });
+    p.addEventListener("error", function () { if (src !== null) { queue = []; job = null; } });
+    return {
+      reset: function () { queue = []; },
+      get: function (id, time, cb) {
+        const key = id + "@" + time.toFixed(1);
+        if (cache.has(key)) return cb(cache.get(key));
+        queue.push({ key: key, src: id, time: time, cb: cb });
+        next();
+      },
+      clear: function () {
+        queue = [];
+        job = null;
+        src = null;
+        cache.clear();
+        p.removeAttribute("src");
+        p.load();
+      },
+    };
+  })();
+
+  // ---- undo
+
+  const snapshot = function () { return JSON.stringify({ clips: P.clips, interactions: P.interactions, presentations: P.presentations }); };
+  let undoList = [], redoList = [], last = null, lastTime = 0;
+  function resetUndo() {
+    undoList = [];
+    redoList = [];
+    last = snapshot();
+    lastTime = 0;
+    renderCutBar();
+  }
+  // call after a change; typing in one go becomes one step
+  function record(together) {
+    const now = snapshot();
+    if (last === null || now === last) return;
+    if (!together || Date.now() - lastTime > 900) undoList.push(last);
+    if (undoList.length > 200) undoList.shift();
+    redoList = [];
+    last = now;
+    lastTime = together ? Date.now() : 0;
+    renderCutBar();
+  }
+  function travel(back) {
+    if (engine || !hasVideo()) return;
+    record(); // changes that were not written down yet
+    const from = back ? undoList : redoList;
+    if (!from.length) return;
+    const clipsBefore = JSON.stringify(P.clips);
+    const t = v.currentTime;
+    (back ? redoList : undoList).push(last);
+    last = from.pop();
+    Object.assign(P, JSON.parse(last));
+    lastTime = 0;
+    dirty = true;
+    if (!sel()) selId = null;
+    if (!clipById(selClip)) selClip = null;
+    if (JSON.stringify(P.clips) !== clipsBefore) v.update(P.clips, t);
+    renderAll();
+  }
+
+  function renderAll() {
+    showInfo();
+    updateTime();
+    renderList();
+    renderTimeline();
+    renderClips();
+    renderEditor();
+    renderSlides();
+    renderCutBar();
+    renderPreview();
+  }
+
+  // ---- changing the clips
+
+  // Everything that has a time (questions, cards, presentations, "jump to" answers) stays on the
+  // picture it was placed on: it moves together with its clip, and goes away with it.
+  // change(list) gets a copy of the clips and returns the new list. A clip made out of another
+  // one carries of: <the id it came from>. time(): where the playhead goes.
+  function editClips(change, time) {
+    if (engine || !hasVideo()) return false;
+    record();
+    const before = P.clips;
+    const starts = clipStarts(before);
+    const total = starts[starts.length - 1] + clipLen(before[before.length - 1]);
+    const place = function (t) {
+      let i = 0;
+      while (i + 1 < before.length && t >= starts[i + 1] - 0.011) i++;
+      const c = before[i];
+      return { i: i, s: Math.max(c.in, Math.min(c.out, c.in + t - starts[i])), end: t >= total - 0.011 };
+    };
+    const after = change(copyClips());
+    if (!after || !after.length) return false;
+    const newStarts = clipStarts(after);
+    const family = function (id) {
+      return after.map(function (c, i) { return i; }).filter(function (i) { return after[i].id === id || after[i].of === id; });
+    };
+    // the new time, or null if that picture is no longer in the video
+    const find = function (p) {
+      for (const k of family(before[p.i].id)) {
+        const c = after[k];
+        if (p.s >= c.in - 0.011 && (p.s < c.out - 0.0005 || (p.end && p.s <= c.out + 0.0005))) return r2(newStarts[k] + Math.max(0, p.s - c.in));
+      }
+      return null;
+    };
+    // the closest place that is still there
+    const near = function (p) {
+      for (let i = p.i; i < before.length; i++) {
+        const mine = family(before[i].id);
+        for (const k of mine) {
+          const c = after[k];
+          if (i > p.i || p.s <= c.in) return r2(newStarts[k]);
+          if (p.s >= c.out && k === mine[mine.length - 1]) return r2(newStarts[k] + clipLen(c));
+        }
+      }
+      return r2(newStarts[after.length - 1] + clipLen(after[after.length - 1]));
+    };
+    let lost = 0;
+    const move = function (it) {
+      const t = find(place(it.time));
+      if (t === null) { lost++; return false; }
+      it.time = t;
+      return true;
+    };
+    P.interactions = P.interactions.filter(move);
+    P.presentations = P.presentations.filter(function (p) { return typeof p.time !== "number" || move(p); });
+    P.interactions.forEach(function (it) {
+      (it.answers || []).forEach(function (a) {
+        if (typeof a.gotoTime !== "number") return;
+        const p = place(a.gotoTime);
+        const t = find(p);
+        a.gotoTime = t === null ? near(p) : t;
+      });
+    });
+    after.forEach(function (c) { delete c.of; });
+    P.clips = after;
+    if (!sel()) selId = null;
+    if (!clipById(selClip)) selClip = null;
+    dirty = true;
+    record();
+    v.update(P.clips, time());
+    renderAll();
+    if (lost) toast("העצירות והמצגות שהיו בחלק שנמחק נמחקו איתו. אפשר להחזיר עם ביטול (Ctrl+Z)");
+    return true;
+  }
+
+  const startOf = function (id) {
+    const i = P.clips.findIndex(function (c) { return c.id === id; });
+    return i < 0 ? 0 : clipStarts(P.clips)[i];
+  };
+  // the selected clip, or the one under the playhead
+  const currentClip = function () { return clipById(selClip) || P.clips[clipAt(v.currentTime)] || null; };
+
+  // the clip under the playhead and the place in its video; null (with a message) at its very edge
+  function cutPoint() {
+    if (!hasVideo()) return void toast("קודם פותחים סרטון");
+    const t = v.currentTime;
+    const i = clipAt(t);
+    const c = P.clips[i];
+    const start = clipStarts(P.clips)[i];
+    const at = c.in + t - start;
+    if (at - c.in < MIN_CLIP || c.out - at < MIN_CLIP) return void toast("אי אפשר לחתוך ממש בקצה של קטע");
+    return { i: i, t: t, at: at, start: start, id: c.id };
+  }
+
+  function splitHere() {
+    const p = cutPoint();
+    if (!p) return;
+    const id = "c" + clipSeq++;
+    selClip = id; // the part after the cut
+    editClips(function (list) {
+      list.splice(p.i + 1, 0, { id: id, of: p.id, src: list[p.i].src, in: p.at, out: list[p.i].out });
+      list[p.i].out = p.at;
+      return list;
+    }, function () { return p.t; });
+  }
+
+  // removes the part of the clip before (side "in") or after (side "out") the playhead
+  function trimHere(side) {
+    const p = cutPoint();
+    if (!p) return;
+    selClip = p.id;
+    editClips(function (list) { list[p.i][side] = p.at; return list; }, function () { return side === "in" ? p.start : Math.max(0, p.t - FRAME); });
+  }
+
+  function deleteClip() {
+    const c = currentClip();
+    if (!c) return toast("קודם פותחים סרטון");
+    if (P.clips.length < 2) return toast("זה הקטע היחיד. כדי למחוק חלק ממנו קודם חותכים");
+    const t = startOf(c.id);
+    editClips(function (list) { return list.filter(function (x) { return x.id !== c.id; }); }, function () { return t; });
+  }
+
+  function moveClip(id, to) {
+    const from = P.clips.findIndex(function (c) { return c.id === id; });
+    if (from < 0 || to < 0 || to >= P.clips.length || to === from) return;
+    editClips(function (list) { list.splice(to, 0, list.splice(from, 1)[0]); return list; }, function () { return startOf(id); });
+  }
+  function nudgeClip(by) {
+    const c = currentClip();
+    if (!c) return;
+    selClip = c.id;
+    moveClip(c.id, P.clips.indexOf(c) + by);
+  }
+
+  // adds videos after the selected clip (or at the end)
+  async function addVideos(files) {
+    if (engine) return;
+    if (!hasVideo()) return files[0] && loadFile(files[0]);
+    for (const f of files) {
+      let blob = f;
+      const path = f.path || (APP && APP.pathFor(f));
+      if (path) blob = MP4INT.pathFile(path, await APP.stat(path), APP.read);
+      if (await MP4INT.isMp4int(blob)) {
+        toast("קובץ mp4int פותחים בכפתור הפתיחה, אי אפשר להוסיף אותו כקטע");
+        continue;
+      }
+      const id = await addSource(blob, f.name, f.type || mimeFor(f.name, "video/mp4"));
+      const s = S.get(id);
+      if (!s.duration || !s.width) {
+        S.delete(id);
+        toast("אי אפשר לנגן את הקובץ הזה במחשב, ולכן הוא לא נוסף");
+        continue;
+      }
+      const clip = { id: "c" + clipSeq++, src: id, in: 0, out: s.duration };
+      const i = P.clips.findIndex(function (c) { return c.id === selClip; });
+      editClips(function (list) { list.splice(i < 0 ? list.length : i + 1, 0, clip); return list; }, function () { return startOf(clip.id); });
+      selClip = clip.id;
+      renderClips();
+      renderCutBar();
+    }
+  }
+
+  // ---- the clips on the timeline
+
+  let dragging = false;
+  function renderClips() {
+    const box = $("#clips");
+    box.replaceChildren();
+    thumbs.reset();
+    const total = P.clips.reduce(function (n, c) { return n + clipLen(c); }, 0);
+    if (!total) return;
+    const width = box.clientWidth;
+    P.clips.forEach(function (c) {
+      const s = S.get(c.src);
+      const b = el("div", "clip" + (c.id === selClip ? " sel" : ""));
+      b.style.width = (clipLen(c) / total) * 100 + "%";
+      b.title = s.name + "  " + MP4INT.fmtTime(clipLen(c), true);
+      const strip = el("div", "strip");
+      const w = Math.round(45 * (s.width / s.height || 16 / 9));
+      const n = Math.max(1, Math.min(40, Math.ceil((clipLen(c) / total) * width / w)));
+      for (let k = 0; k < n; k++) {
+        const cell = el("span");
+        cell.style.width = w + "px";
+        strip.append(cell);
+        thumbs.get(c.src, Math.max(0, Math.min(c.out - 0.05, c.in + (k + 0.5) * (clipLen(c) / n))), function (canvas) {
+          const copy = document.createElement("canvas");
+          copy.width = canvas.width;
+          copy.height = canvas.height;
+          copy.getContext("2d").drawImage(canvas, 0, 0);
+          cell.replaceChildren(copy);
+        });
+      }
+      const name = el("span", "clipname", s.name);
+      name.dir = "auto";
+      b.append(strip, name, el("i", "edge l"), el("i", "edge r"));
+      b.addEventListener("pointerdown", function (e) { grabClip(e, c, b, total); });
+      box.append(b);
+    });
+  }
+
+  // press: select. Drag the middle: change the order. Drag an edge: make the clip shorter or longer.
+  function grabClip(e, c, b, total) {
+    if (engine || e.button || dragging) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    const box = $("#clips");
+    const rect = box.getBoundingClientRect();
+    const perSecond = rect.width / total;
+    const edge = e.target.classList.contains("edge") ? (e.target.classList.contains("l") ? "in" : "out") : null;
+    const x0 = e.clientX;
+    const i = P.clips.indexOf(c);
+    const start = clipStarts(P.clips)[i];
+    const max = Math.max(c.out, (S.get(c.src) || {}).duration || 0);
+    let moved = false, value = edge ? c[edge] : 0, to = i, wait = 0;
+    const line = el("div", "dropline");
+    const edgeTime = function () { return edge === "in" ? start : start + Math.max(0, value - c.in - FRAME); };
+    v.pause();
+    b.setPointerCapture(e.pointerId);
+    dragging = true;
+
+    const onMove = function (ev) {
+      const dx = ev.clientX - x0;
+      if (!moved && Math.abs(dx) < 5) return;
+      moved = true;
+      if (edge) {
+        value = edge === "in" ? Math.max(0, Math.min(c.out - MIN_CLIP, c.in + dx / perSecond)) : Math.max(c.in + MIN_CLIP, Math.min(max, c.out + dx / perSecond));
+        b.style.flex = "none";
+        b.style.width = (edge === "in" ? c.out - value : value - c.in) * perSecond + "px";
+        if (edge === "in") b.style.marginLeft = Math.max(0, (value - c.in) * perSecond) + "px";
+        if (wait) return;
+        wait = requestAnimationFrame(function () { // the picture at the new edge
+          wait = 0;
+          const list = copyClips();
+          list[i][edge] = value;
+          v.update(list, edgeTime());
+        });
+        return;
+      }
+      b.classList.add("drag");
+      b.style.transform = "translateX(" + dx + "px)";
+      const x = ev.clientX - rect.left;
+      const starts = clipStarts(P.clips);
+      to = 0;
+      P.clips.forEach(function (o, k) { if (k !== i && x > (starts[k] + clipLen(o) / 2) * perSecond) to++; });
+      const others = P.clips.filter(function (o) { return o !== c; });
+      const left = to === i ? start : to < others.length ? starts[P.clips.indexOf(others[to])] : total;
+      line.style.left = left * perSecond + "px";
+      box.append(line);
+    };
+    const onUp = function (ev) {
+      b.removeEventListener("pointermove", onMove);
+      b.removeEventListener("pointerup", onUp);
+      b.removeEventListener("pointercancel", onUp);
+      cancelAnimationFrame(wait);
+      dragging = false;
+      selClip = c.id;
+      const ok = moved && ev.type !== "pointercancel";
+      if (ok && edge && Math.abs(value - c[edge]) > 0.001) {
+        return editClips(function (list) { list[i][edge] = value; return list; }, edgeTime);
+      }
+      if (ok && !edge && to !== i) return moveClip(c.id, to);
+      if (moved && edge) v.update(P.clips, start);
+      if (!moved) {
+        selId = null;
+        v.currentTime = Math.max(0, (x0 - rect.left) / perSecond);
+        renderList();
+        renderTimeline();
+        renderEditor();
+      }
+      renderClips();
+      renderCutBar();
+    };
+    b.addEventListener("pointermove", onMove);
+    b.addEventListener("pointerup", onUp);
+    b.addEventListener("pointercancel", onUp);
+  }
+
+  function renderCutBar() {
+    ["cut", "trimIn", "trimOut", "addClip"].forEach(function (id) { $("#" + id).disabled = !hasVideo(); });
+    const i = P.clips.findIndex(function (c) { return c.id === selClip; });
+    $("#delClip").disabled = P.clips.length < 2;
+    $("#clipL").disabled = P.clips.length < 2 || i === 0;
+    $("#clipR").disabled = P.clips.length < 2 || i === P.clips.length - 1;
+    $("#undo").disabled = !undoList.length;
+    $("#redo").disabled = !redoList.length;
+  }
+
+  function showInfo() {
+    if (!hasVideo()) return;
+    let size = 0;
+    new Set(P.clips.map(function (c) { return c.src; })).forEach(function (id) { size += S.get(id).blob.size; });
+    $("#vinfo").textContent = v.videoWidth + "×" + v.videoHeight + "  ·  " + MP4INT.fmtTime(v.duration) + "  ·  " + (size / 1048576).toFixed(1) + " MB";
+  }
+
+  $("#cut").addEventListener("click", splitHere);
+  $("#delClip").addEventListener("click", deleteClip);
+  $("#trimIn").addEventListener("click", function () { trimHere("in"); });
+  $("#trimOut").addEventListener("click", function () { trimHere("out"); });
+  $("#clipL").addEventListener("click", function () { nudgeClip(-1); });
+  $("#clipR").addEventListener("click", function () { nudgeClip(1); });
+  $("#undo").addEventListener("click", function () { travel(true); });
+  $("#redo").addEventListener("click", function () { travel(false); });
+  $("#addClip").addEventListener("click", async function () {
+    const f = await pickFile("video/*,.mp4,.webm,.mov,.mkv,.m4v");
+    if (f) addVideos([f]).catch(function (e) { console.error(e); toast(e.message || "לא הצלחתי לפתוח את הקובץ"); });
+  });
+  $("#zoom").addEventListener("input", function () {
+    const box = $("#tl");
+    $("#tlin").style.width = parseFloat($("#zoom").value) * 100 + "%";
+    // keep the playhead in view
+    if (v.duration) box.scrollLeft = (v.currentTime / v.duration) * $("#tlin").clientWidth - box.clientWidth / 2;
+    renderClips();
+  });
+  let resizeTimer = 0;
+  window.addEventListener("resize", function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderClips, 300); });
+
   // ---------------------------------------------------------------- interactions: list, timeline, editor
 
   function selectIt(id, seek) {
     selId = id;
     const it = sel();
-    if (it && seek !== false && videoBlob) {
+    if (it && seek !== false && hasVideo()) {
       v.pause();
       v.currentTime = Math.min(it.time, isFinite(v.duration) ? v.duration : it.time);
     }
@@ -422,7 +952,7 @@
   }
 
   function addInteraction(type) {
-    if (!videoBlob) return toast("קודם פותחים סרטון");
+    if (!hasVideo()) return toast("קודם פותחים סרטון");
     if (engine) return;
     const t = r2(v.currentTime);
     const it = type === "card"
@@ -431,6 +961,7 @@
         answers: [{ text: T("תשובה 1"), correct: true, action: "auto" }, { text: T("תשובה 2"), correct: false, action: "auto" }] };
     P.interactions.push(it);
     dirty = true;
+    record();
     selectIt(it.id, false);
     v.pause();
   }
@@ -463,6 +994,24 @@
       m.addEventListener("click", function (e) { e.stopPropagation(); selectIt(it.id); });
       marks.append(m);
     });
+    P.presentations.forEach(function (p) {
+      if (typeof p.time !== "number") return;
+      const m = el("button", "mark pres", "▶");
+      m.type = "button";
+      m.title = MP4INT.fmtTime(p.time, true) + "  " + T("מצגת") + (p.title ? ": " + p.title : "");
+      m.style.left = Math.min(100, (p.time / d) * 100) + "%";
+      m.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      m.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (engine) return;
+        v.pause();
+        v.currentTime = p.time;
+        showTab("pres");
+        const card = document.querySelectorAll("#tab-pres .anscard")[P.presentations.indexOf(p)];
+        if (card) card.scrollIntoView({ block: "nearest" });
+      });
+      marks.append(m);
+    });
   }
 
   function timeRow(label, value, on) {
@@ -477,7 +1026,7 @@
   function renderEditor() {
     const box = $("#editor");
     box.replaceChildren();
-    if (!videoBlob) return void box.append(el("p", "hint", "פתחו סרטון כדי להתחיל."));
+    if (!hasVideo()) return void box.append(el("p", "hint", "פתחו סרטון כדי להתחיל."));
     const it = sel();
     if (!it) {
       box.append(el("p", "hint", "עצרו את הסרטון במקום שבו רוצים שאלה, ולחצו על \"+ שאלה כאן\". אפשר להוסיף גם כרטיס עם תמונה וטקסט. לחיצה על עצירה ברשימה או על העיגול בציר הזמן פותחת אותה לעריכה."));
@@ -578,7 +1127,7 @@
     if (engine) return;
     const it = sel();
     if (it && v.paused && Math.abs(v.currentTime - it.time) < 0.3) return MP4INT.renderInteraction(ov, it, { ctx: ctx, preview: true });
-    if (!it && videoBlob && activeTab === "theme" && v.paused) return MP4INT.renderInteraction(ov, SAMPLE, { ctx: ctx, preview: true });
+    if (!it && hasVideo() && activeTab === "theme" && v.paused) return MP4INT.renderInteraction(ov, SAMPLE, { ctx: ctx, preview: true });
     MP4INT.clear(ov);
   }
 
@@ -597,16 +1146,16 @@
   function updateTime() {
     const d = isFinite(v.duration) ? v.duration : 0;
     $("#time").textContent = MP4INT.fmtTime(v.currentTime, true) + " / " + MP4INT.fmtTime(d);
-    $("#tlfill").style.width = (d ? (v.currentTime / d) * 100 : 0) + "%";
+    $("#tlfill").style.width = $("#tlhead").style.left = (d ? (v.currentTime / d) * 100 : 0) + "%";
   }
   function togglePlay() {
-    if (!videoBlob || (engine && engine.isActive())) return;
+    if (!hasVideo() || (engine && engine.isActive())) return;
     if (v.paused) v.play().catch(function () {}); else v.pause();
   }
   $("#play").addEventListener("click", togglePlay);
   document.querySelectorAll("#transport [data-step], #transport [data-frame]").forEach(function (b) {
     b.addEventListener("click", function () {
-      if (!videoBlob || engine) return;
+      if (!hasVideo() || engine) return;
       v.pause();
       const delta = b.dataset.step ? parseFloat(b.dataset.step) : parseFloat(b.dataset.frame) * FRAME;
       v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta));
@@ -619,14 +1168,15 @@
   v.addEventListener("loadedmetadata", function () {
     updateTime();
     renderTimeline();
-    $("#vinfo").textContent = v.videoWidth + "×" + v.videoHeight + "  ·  " + MP4INT.fmtTime(v.duration) + "  ·  " + (videoBlob.size / 1048576).toFixed(1) + " MB";
+    renderClips();
+    showInfo();
   });
-  v.addEventListener("error", function () { if (v.getAttribute("src")) toast("הדפדפן לא מצליח לנגן את הסרטון הזה. הקובץ עדיין יישמר כמו שהוא."); });
+  v.addEventListener("error", function () { toast("הדפדפן לא מצליח לנגן את הסרטון הזה. הקובץ עדיין יישמר כמו שהוא."); });
 
-  const tl = $("#tl");
+  const tl = $("#tlin");
   let scrubbing = false;
   function scrub(e) {
-    if (!videoBlob || !isFinite(v.duration) || engine) return;
+    if (!hasVideo() || !isFinite(v.duration) || engine) return;
     const r = $("#tltrack").getBoundingClientRect();
     v.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * v.duration;
   }
@@ -636,12 +1186,27 @@
   tl.addEventListener("pointercancel", function () { scrubbing = false; });
 
   window.addEventListener("keydown", function (e) {
-    if (e.target && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName)) return;
-    if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    const tag = e.target && e.target.tagName;
+    if (/^(TEXTAREA|SELECT)$/.test(tag) || (tag === "INPUT" && !/^(range|checkbox|color)$/.test(e.target.type))) return;
+    if (slides || dragging || !$("#progress").hidden) return;
+    if (e.ctrlKey || e.metaKey) { // by the place of the key, so it works with a Hebrew keyboard too
+      if (e.altKey) return;
+      if (e.code === "KeyZ") { e.preventDefault(); travel(!e.shiftKey); }
+      else if (e.code === "KeyY") { e.preventDefault(); travel(false); }
+      return;
+    }
+    if (e.key === " ") {
+      if (/^(BUTTON|INPUT|SUMMARY)$/.test(tag)) return;
+      e.preventDefault();
+      togglePlay();
+    } else if (engine || e.repeat || !hasVideo()) return;
+    else if (e.code === "KeyS") { e.preventDefault(); splitHere(); }
+    else if (e.key === "Delete" && clipById(selClip)) { e.preventDefault(); deleteClip(); }
   });
 
   $("#addQ").addEventListener("click", function () { addInteraction("question"); });
   $("#addC").addEventListener("click", function () { addInteraction("card"); });
+  $("#addP").addEventListener("click", addSlidesHere);
   $("#title").addEventListener("input", function () { P.title = $("#title").value; dirty = true; });
 
   // ---------------------------------------------------------------- test mode (the same engine the Player uses)
@@ -659,13 +1224,13 @@
   }
   function toggleTest() {
     if (engine) return stopTest();
-    if (!videoBlob) return toast("קודם פותחים סרטון");
+    if (!hasVideo()) return toast("קודם פותחים סרטון");
     selId = null;
     renderList();
     renderTimeline();
     renderEditor();
     MP4INT.clear(ov);
-    engine = MP4INT.createEngine({ video: v, root: ov, ctx: ctx, from: v.currentTime - 0.001 });
+    engine = MP4INT.createEngine({ video: v, root: ov, ctx: ctx, from: v.currentTime - 0.001, openSlides: function (p, done) { openSlides([p], done); } });
     app.classList.add("testing");
     $("#testBtn").innerHTML = "&#9632; חזרה לעריכה";
     $("#testBtn").classList.add("on");
@@ -685,12 +1250,17 @@
       if (p) return loadPath(p);
     }
     stopTest();
+    clearSources();
     clearAssets();
     savedPath = null;
+    selClip = null;
+    clipSeq = 1;
     if (await MP4INT.isMp4int(file)) {
       const o = await MP4INT.open(file);
       const m = o.manifest;
-      for (const id of Object.keys(o.assets)) o.assets[id] = await MP4INT.toBlob(o.assets[id]);
+      const clips = MP4INT.clipsOf(m);
+      const videos = new Set(clips.map(function (c) { return c.src; }).filter(Boolean));
+      for (const id of Object.keys(o.assets)) if (!videos.has(id)) o.assets[id] = await MP4INT.toBlob(o.assets[id]);
       savedPath = file.path || null;
       P = fresh();
       P.title = m.title || "";
@@ -701,6 +1271,7 @@
       P.fonts = m.fonts || [];
       P.presentations = m.presentations || [];
       Object.keys(o.assets).forEach(function (id) {
+        if (videos.has(id)) return;
         const info = (m.assets || {})[id] || {};
         A.set(id, { blob: o.assets[id], name: info.name || id, type: info.type || o.assets[id].type });
         const n = parseInt(id.slice(1), 10);
@@ -711,30 +1282,37 @@
         const n = parseInt(String(it.id).slice(1), 10);
         if (isFinite(n)) idSeq = Math.max(idSeq, n + 1);
       });
-      videoBlob = o.video;
-      videoType = (m.video && m.video.type) || "video/mp4";
-      videoName = (m.video && m.video.name) || file.name.replace(/\.mp4int$/i, ".mp4");
+      videos.forEach(function (id) {
+        const n = parseInt(id.slice(1), 10);
+        if (isFinite(n)) srcSeq = Math.max(srcSeq, n + 1);
+      });
+      const main = await addSource(o.video, (m.video && m.video.name) || file.name.replace(/\.mp4int$/i, ".mp4"), (m.video && m.video.type) || "video/mp4");
+      for (const id of videos) {
+        const info = (m.assets || {})[id] || {};
+        await addSource(o.assets[id], info.name || id, info.type, id);
+      }
+      P.clips = clips.map(function (c) {
+        return { id: "c" + clipSeq++, src: c.src || main, in: c.in, out: c.out == null ? S.get(main).duration || null : c.out };
+      });
       fileHandle = handle || null;
       await MP4INT.loadFonts(m, o.assets);
     } else {
       P = fresh();
       P.title = file.name.replace(/\.[^.]+$/, "");
-      videoBlob = file;
-      videoType = file.type || mimeFor(file.name, "video/mp4");
-      videoName = file.name;
+      const main = await addSource(file, file.name, file.type || mimeFor(file.name, "video/mp4"));
+      P.clips = [{ id: "c" + clipSeq++, src: main, in: 0, out: S.get(main).duration || null }];
       fileHandle = null;
       idSeq = 1;
     }
-    if (videoURL && videoURL.indexOf("blob:") === 0) URL.revokeObjectURL(videoURL);
-    videoURL = videoBlob.path ? APP.fileURL(videoBlob.path)
-      : URL.createObjectURL(videoBlob.type ? videoBlob : videoBlob.slice(0, videoBlob.size, videoType));
-    v.src = videoURL;
+    v.open(P.clips, sourceURL);
     $("#drop").hidden = true;
     $("#title").value = P.title;
     selId = null;
     dirty = false;
+    resetUndo();
     renderList();
     renderTimeline();
+    renderClips();
     renderEditor();
     renderTheme();
     renderFeedback();
@@ -758,9 +1336,15 @@
   window.addEventListener("drop", function (e) {
     e.preventDefault();
     $("#drop").classList.remove("over");
-    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+    const f = files[0];
     if (!f) return;
-    if (videoBlob && dirty && !confirm("יש שינויים שלא נשמרו. לפתוח קובץ אחר בכל זאת?")) return;
+    // a video dropped on an open project is added to it
+    if (hasVideo() && !/\.mp4int$/i.test(f.name)) {
+      addVideos(files).catch(function (err) { console.error(err); toast(err.message || "לא הצלחתי לפתוח את הקובץ"); });
+      return;
+    }
+    if (hasVideo() && dirty && !confirm("יש שינויים שלא נשמרו. לפתוח קובץ אחר בכל זאת?")) return;
     loadFile(f).catch(function (err) { console.error(err); toast(err.message || "לא הצלחתי לפתוח את הקובץ"); });
   });
 
@@ -769,6 +1353,10 @@
   // The manifest and the assets that go into the file. Only assets that are really used are written.
   function buildParts() {
     const used = new Set();
+    // the first clip's video comes first in the file, so renamed to .mp4 it still plays
+    const mainId = P.clips[0].src;
+    const main = S.get(mainId);
+    const whole = P.clips.length === 1 && P.clips[0].in === 0 && (P.clips[0].out == null || P.clips[0].out >= main.duration - 0.001);
     P.interactions.forEach(function (it) { if (it.image) used.add(it.image); });
     ["correct", "wrong"].forEach(function (k) {
       const fb = P.feedback[k];
@@ -783,7 +1371,7 @@
 
     const manifest = {
       title: P.title,
-      video: { name: videoName, type: videoType, duration: isFinite(v.duration) ? v.duration : 0, width: v.videoWidth, height: v.videoHeight },
+      video: { name: main.name, type: main.type, duration: main.duration, width: main.width, height: main.height },
       theme: P.theme,
       feedback: P.feedback,
       interactions: P.interactions.slice().sort(byTime),
@@ -792,19 +1380,28 @@
       assets: {},
     };
     const blobs = {};
+    if (!whole) {
+      manifest.clips = P.clips.map(function (c) { return { src: c.src === mainId ? "" : c.src, in: c.in, out: c.out }; });
+      P.clips.forEach(function (c) {
+        const s = S.get(c.src);
+        if (c.src === mainId || blobs[c.src]) return;
+        manifest.assets[c.src] = { name: s.name, type: s.type };
+        blobs[c.src] = s.blob;
+      });
+    }
     used.forEach(function (id) {
       const a = A.get(id);
       if (!a) return;
       manifest.assets[id] = { name: a.name, type: a.type };
       blobs[id] = a.blob;
     });
-    return { manifest: manifest, blobs: blobs };
+    return { video: main.blob, manifest: manifest, blobs: blobs };
   }
 
   // The whole .mp4int as one Blob (browser mode).
   function buildFile() {
     const b = buildParts();
-    return MP4INT.pack(videoBlob, b.manifest, b.blobs);
+    return MP4INT.pack(b.video, b.manifest, b.blobs);
   }
 
   // Desktop app: the file is written by the app itself, straight from disk to disk, so even
@@ -815,24 +1412,28 @@
     if (!/\.mp4int$/i.test(target)) target += ".mp4int";
     const b = buildParts();
     const parts = [];
-    for (const p of MP4INT.plan(videoBlob, b.manifest, b.blobs).parts) {
+    for (const p of MP4INT.plan(b.video, b.manifest, b.blobs).parts) {
       if (p.path) parts.push({ path: p.path, start: p.start, length: p.size });
       else parts.push({ bytes: p instanceof Uint8Array ? p : new Uint8Array(await p.arrayBuffer()) });
     }
     const keep = selId;
     const time = v.currentTime;
-    const source = videoBlob.path;
-    v.removeAttribute("src"); // let go of the file, in case it is the one being replaced
-    v.load();
+    v.unload(); // let go of the files, in case one of them is being replaced
+    thumbs.clear();
     progress(0);
+    let written = false;
     try {
       await APP.save(target, parts);
+      written = true;
       await loadPath(target);
       toast("נשמר: " + target);
     } catch (e) {
       console.error(e);
       toast("השמירה נכשלה: " + (e.message || e));
-      if (source) await loadPath(source).catch(function () {});
+      if (!written) { // nothing is lost: the project is still here as it was
+        v.open(P.clips, sourceURL);
+        renderClips();
+      }
     }
     progress(null);
     if (keep && P.interactions.some(function (it) { return it.id === keep; })) selectIt(keep, false);
@@ -848,7 +1449,7 @@
   }
 
   async function save(saveAs) {
-    if (!videoBlob) return toast("קודם פותחים סרטון");
+    if (!hasVideo()) return toast("קודם פותחים סרטון");
     stopTest();
     if (P.presentations.some(function (p) { return !p.file && p.url.trim() && !MP4INT.presentationLink(p.url); }) && !confirm("יש קישור למצגת שאינו תקין ולכן לא יוצג. לשמור בכל זאת?")) return;
     const noCorrect = P.interactions.filter(function (it) { return it.type !== "card" && !(it.answers || []).some(function (a) { return a.correct; }); });
@@ -914,6 +1515,7 @@
   renderTheme();
   renderFeedback();
   renderSlides();
+  renderCutBar();
 
   if (APP) {
     APP.onProgress(function (f) { progress(f); });
@@ -929,6 +1531,8 @@
 
     addInteraction: addInteraction,
     select: selectIt,
+    addVideos: addVideos,
+    video: v,
     project: function () { return P; },
     refresh: function () { changed(); renderEditor(); renderTheme(); renderFeedback(); },
   };
