@@ -4,6 +4,7 @@
 const { app, BrowserWindow, dialog, ipcMain, session, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
+const { spawn } = require("child_process");
 
 const exeName = path.basename(process.execPath).toLowerCase();
 const MODE = process.argv.includes("--maker") || (exeName.includes("maker") && !process.argv.includes("--player")) ? "maker" : "player";
@@ -58,6 +59,7 @@ function createWindow() {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      webviewTag: true, // live presentations after the video (see the guards below)
       sandbox: false, // the preload reads video files from disk
       additionalArguments: ["--mp4int-mode=" + MODE, "--mp4int-lang=" + defaultLang(), "--mp4int-start=" + encodeURIComponent(macFile || fileArg(process.argv) || "")],
     },
@@ -73,6 +75,30 @@ function createWindow() {
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.on("before-input-event", (e, input) => {
     if (input.type === "keyDown" && input.key === "F12") win.webContents.toggleDevTools();
+  });
+  // A presentation is a web page from a link in the file, so it gets no access to the computer:
+  // only https, its own storage, no preload, no permissions.
+  win.webContents.on("will-attach-webview", (e, prefs, params) => {
+    delete prefs.preload;
+    prefs.nodeIntegration = false;
+    prefs.nodeIntegrationInSubFrames = false;
+    prefs.contextIsolation = true;
+    prefs.sandbox = true;
+    prefs.webSecurity = true;
+    if (!/^https:\/\//i.test(params.src || "")) e.preventDefault();
+  });
+  win.webContents.on("did-attach-webview", (e, guest) => {
+    guest.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/i.test(url)) shell.openExternal(url);
+      return { action: "deny" };
+    });
+    guest.on("will-navigate", (ev, url) => { if (!/^https:\/\//i.test(url)) ev.preventDefault(); });
+    // F11 and Esc work while the presentation has the keyboard
+    guest.on("before-input-event", (ev, input) => {
+      if (input.type !== "keyDown" || input.isAutoRepeat || (input.key !== "F11" && input.key !== "Escape")) return;
+      ev.preventDefault();
+      if (win) win.webContents.executeJavaScript("window.__slidesKey && window.__slidesKey(" + JSON.stringify(input.key) + ")", true).catch(() => {});
+    });
   });
   // the Maker asks before closing with unsaved changes
   win.webContents.on("will-prevent-unload", (e) => {
@@ -96,6 +122,9 @@ app.whenReady().then(() => {
     callback(["local-fonts", "fullscreen", "media"].includes(permission));
   });
   session.defaultSession.setPermissionCheckHandler((wc, permission) => ["local-fonts", "fullscreen", "media"].includes(permission));
+  const slides = session.fromPartition("slides"); // the presentations' own session, not kept on disk
+  slides.setPermissionRequestHandler((wc, permission, callback) => callback(false));
+  slides.setPermissionCheckHandler(() => false);
   createWindow();
 });
 app.on("window-all-closed", () => app.quit());
@@ -109,6 +138,47 @@ ipcMain.handle("pick-save", async (event, defaultName) => {
     filters: [{ name: "Interactive MP4", extensions: ["mp4int"] }],
   });
   return r.canceled ? null : r.filePath;
+});
+
+// Runs a PowerPoint file from the .mp4int as a slide show. Only .pptx / .ppsx without macros.
+// Returns "show" (slide show), "open" (opened in another program), "none" or "macros".
+const SLIDES_DIR = path.join(app.getPath("temp"), "interactive-mp4-slides");
+fs.rm(SLIDES_DIR, { recursive: true, force: true }, () => {}); // copies left from earlier runs
+
+function findPowerPoint() {
+  if (process.platform !== "win32") return null;
+  for (const base of [process.env.ProgramW6432, process.env.ProgramFiles, process.env["ProgramFiles(x86)"]]) {
+    for (const dir of ["root\\Office16", "Office16", "root\\Office15", "Office15", "Office14"]) {
+      const exe = base && path.join(base, "Microsoft Office", dir, "POWERPNT.EXE");
+      if (exe && fs.existsSync(exe)) return exe;
+    }
+  }
+  return null;
+}
+
+// starts a program without waiting for it to close; false if it could not start
+function launch(exe, args) {
+  return new Promise((resolve) => {
+    const child = spawn(exe, args, { detached: true, stdio: "ignore" });
+    child.once("error", () => resolve(false));
+    child.once("spawn", () => { child.unref(); resolve(true); });
+  });
+}
+
+ipcMain.handle("show-file", async (event, name, bytes) => {
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ext = path.extname(String(name)).toLowerCase();
+  if (![".pptx", ".ppsx"].includes(ext) || data.length < 4 || data.readUInt32BE(0) !== 0x504b0304) throw new Error("not a PowerPoint file");
+  if (data.includes("vbaProject.bin")) return "macros";
+  await fs.promises.mkdir(SLIDES_DIR, { recursive: true });
+  const dir = await fs.promises.mkdtemp(path.join(SLIDES_DIR, "s"));
+  const base = path.basename(String(name), path.extname(String(name))).replace(/[^\p{L}\p{N} _-]/gu, "_").slice(0, 80) || "slides";
+  const file = path.join(dir, base + ext);
+  await fs.promises.writeFile(file, data);
+  const powerpoint = findPowerPoint();
+  if (powerpoint && await launch(powerpoint, ["/S", file])) return "show";
+  if (process.platform === "linux" && await launch("soffice", ["--show", file])) return "show";
+  return (await shell.openPath(file)) ? "none" : "open";
 });
 
 // Writes the .mp4int from its parts. A part is either bytes or a range of a file on disk,
