@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld("mp4intApp", {
     }
   },
   fileURL: (path) => pathToFileURL(path).href,
+  // the address of a video that sits inside another file (a clip in a .mp4int)
+  rangeURL: (path, start, length, type) => "mp4int://clip/?" + new URLSearchParams({ path, start, length, type: type || "video/mp4" }),
   pickSave: (defaultName) => ipcRenderer.invoke("pick-save", defaultName),
   save: (target, parts) => ipcRenderer.invoke("save", target, parts),
   showFile: (name, bytes) => ipcRenderer.invoke("show-file", name, bytes),

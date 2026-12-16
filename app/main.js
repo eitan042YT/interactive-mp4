@@ -1,7 +1,7 @@
 // Desktop shell for Interactive MP4 Maker and Interactive MP4 Player.
 // One runtime, two programs: the mode comes from the name of the .exe that was started
 // ("Interactive MP4 Maker.exe" / "Interactive MP4 Player.exe") or from --maker / --player.
-const { app, BrowserWindow, dialog, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
@@ -16,6 +16,49 @@ app.setAppUserModelId("InteractiveMP4." + MODE); // its own button on the taskba
 app.setPath("userData", path.join(app.getPath("appData"), "Interactive MP4", MODE));
 // a video opened by double-clicking a file should start playing right away
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+
+// mp4int://clip/?path&start&length plays a video that sits inside a .mp4int file, without copying
+// it out. Only the program's own window can use it: presentations run in another session.
+protocol.registerSchemesAsPrivileged([{ scheme: "mp4int", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }]);
+
+async function serveClip(request) {
+  const q = new URL(request.url).searchParams;
+  const start = Number(q.get("start")), length = Number(q.get("length"));
+  if (!q.get("path") || !(start >= 0) || !(length > 0)) return new Response(null, { status: 400 });
+  const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") || "");
+  let from = 0, to = length - 1;
+  if (m && m[1]) {
+    from = Number(m[1]);
+    if (m[2]) to = Math.min(to, Number(m[2]));
+  } else if (m && m[2]) from = Math.max(0, length - Number(m[2]));
+  if (from > to) return new Response(null, { status: 416, headers: { "Content-Range": "bytes */" + length } });
+  let handle;
+  try { handle = await fs.promises.open(q.get("path"), "r"); } catch (e) { return new Response(null, { status: 404 }); }
+  let at = from;
+  const body = new ReadableStream({
+    async pull(controller) {
+      try {
+        const chunk = new Uint8Array(Math.min(1 << 20, to - at + 1));
+        const n = chunk.length ? (await handle.read(chunk, 0, chunk.length, start + at)).bytesRead : 0;
+        if (n) {
+          at += n;
+          controller.enqueue(chunk.subarray(0, n));
+        }
+        if (!n || at > to) {
+          await handle.close();
+          controller.close();
+        }
+      } catch (e) {
+        handle.close().catch(() => {});
+        controller.error(e);
+      }
+    },
+    cancel() { return handle.close().catch(() => {}); },
+  }, { highWaterMark: 1 });
+  const headers = { "Content-Type": q.get("type"), "Accept-Ranges": "bytes", "Content-Length": String(to - from + 1) };
+  if (m) headers["Content-Range"] = "bytes " + from + "-" + to + "/" + length;
+  return new Response(body, { status: m ? 206 : 200, headers });
+}
 
 // the file to open, when the program was started with one ("Open with", double-click)
 function fileArg(argv) {
@@ -125,6 +168,7 @@ app.whenReady().then(() => {
   const slides = session.fromPartition("slides"); // the presentations' own session, not kept on disk
   slides.setPermissionRequestHandler((wc, permission, callback) => callback(false));
   slides.setPermissionCheckHandler(() => false);
+  session.defaultSession.protocol.handle("mp4int", serveClip);
   createWindow();
 });
 app.on("window-all-closed", () => app.quit());
