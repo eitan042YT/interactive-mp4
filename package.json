@@ -1,6 +1,6 @@
 {
   "name": "interactive-mp4",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Interactive MP4 Maker and Player (.mp4int) - videos that stop and ask questions",
   "author": { "name": "eitan_042 studios", "email": "eitan042YT@users.noreply.github.com" },
