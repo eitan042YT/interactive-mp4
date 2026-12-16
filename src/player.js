@@ -151,6 +151,7 @@
     const mine = MP4INT.showPresentations(stage, {
       list: only || MP4INT.presentationsOf(cur.manifest),
       asset: asset,
+      last: !only,
       onFullscreen: toggleFullscreen,
       onClose: function () { box.classList.remove("slides"); if (slides === mine) slides = null; if (done) done(); },
     });

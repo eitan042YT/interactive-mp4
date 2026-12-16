@@ -247,7 +247,17 @@
 .mi-presbtn:disabled{opacity:.4;cursor:default}
 .mi-presarea{position:relative;flex:1;min-height:0}
 .mi-presview{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
-.mi-presnote{position:absolute;inset:0;display:grid;place-items:center;padding:30px;text-align:center;background:#0a0c1a;color:#c5cae9;font:20px "Segoe UI",Arial,sans-serif}
+.mi-pres:focus,.mi-fin:focus{outline:none}
+.mi-load{position:absolute;inset:0;z-index:5;background:#12151d;isolation:isolate;display:grid;place-items:center;container-type:size;overflow:hidden;transition:opacity .45s}
+.mi-load.mi-gone{opacity:0;pointer-events:none}
+.mi-load video{grid-area:1/1;width:min(94cqw,94cqh);height:min(94cqw,94cqh);mix-blend-mode:lighten;transition:opacity .25s}
+.mi-loadnote{grid-area:1/1;z-index:1;max-width:80%;text-align:center;color:#e8eaf6;font:20px "Segoe UI",Arial,sans-serif}
+.mi-loadnote.mi-low{align-self:end;padding-bottom:26px;font-size:16px}
+.mi-fin{position:absolute;inset:0;z-index:6;background:#000;color:#fff;display:grid;place-items:center;text-align:center;font:18px "Segoe UI",Arial,sans-serif;animation:mi-fade .35s ease-out}
+.mi-fin h2{margin:0 0 26px;font-size:38px;font-weight:600}
+.mi-fin p{margin:22px 0 0;color:#9aa3cf;font-size:16px}
+.mi-finbtns{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.mi-fin .mi-presbtn,.mi-loadnote .mi-presbtn{font-size:17px;padding:9px 20px}
 :fullscreen .mi-presbar{position:absolute;top:0;left:0;right:0;transform:translateY(calc(-100% + 6px));opacity:0;transition:transform .2s,opacity .2s}
 :fullscreen .mi-presbar:hover,:fullscreen .mi-presbar:focus-within{transform:none;opacity:1}
 @keyframes mi-pop{from{transform:scale(.82);opacity:0}to{transform:none;opacity:1}}
@@ -543,15 +553,60 @@
     return validPresentations(manifest).filter(inMiddle);
   }
 
-  // Shows the presentations over the whole video area.
+  // Runs inside the page of a presentation (desktop app) and notices its end: the viewer asks for the
+  // next slide and nothing happens any more. Google Slides also says "slide 5 of 5", which is checked.
+  const WATCH_END = "(" + function () {
+    if (window.__miEnd) return;
+    const s = window.__miEnd = { end: false, key: "" };
+    let changes = 0, newest = location.href, moved = false, click = null;
+    const seen = new Set([newest]);
+    new MutationObserver(function (l) { changes += l.length; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    const counter = function () {
+      const e = document.querySelector(".punch-viewer-svgpage-a11yelement[aria-label]");
+      const m = e && /(\d+)\D+(\d+)/.exec(e.getAttribute("aria-label"));
+      return m ? { at: Number(m[1]), of: Number(m[2]) } : null;
+    };
+    const rtl = function () { return getComputedStyle(document.body || document.documentElement).direction === "rtl"; };
+    const ask = function (key, point) {
+      const url = location.href, before = changes, c0 = counter();
+      setTimeout(function () {
+        const changed = location.href !== url || changes - before > 10;
+        if (!seen.has(location.href)) { seen.add(location.href); newest = location.href; }
+        if (changed) {
+          moved = true;
+          if (point) click = point;
+          return;
+        }
+        const c = counter();
+        if (c ? c.at !== c.of || c0.at !== c.at : location.href !== newest) return;
+        // a click counts only where clicks have been moving the slides
+        if (point && !c && (!moved || !click || Math.abs(click.x - point.x) > innerWidth / 5 || Math.abs(click.y - point.y) > innerHeight / 5)) return;
+        s.key = key;
+        s.end = true;
+      }, 1000);
+    };
+    addEventListener("keydown", function (e) {
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      const next = [" ", "Enter", "PageDown", "ArrowDown", rtl() ? "ArrowLeft" : "ArrowRight"];
+      if (next.indexOf(e.key) >= 0) ask(e.key, null);
+    }, true);
+    addEventListener("click", function (e) { if (e.isTrusted) ask("", { x: e.clientX, y: e.clientY }); }, true);
+  } + ")()";
+
+  // Shows the presentations over the whole video area: the loading animation (in a loop until the
+  // presentation is really ready), the check mark, the presentation, and at its end "end of presentation".
   // A presentation is a link ({ url }) or a PowerPoint file inside the .mp4int ({ file: asset id }).
-  // o: { list, index, asset(id), onClose(), onFullscreen() }   returns { close(), key(name) }
+  // o: { list, index, asset(id), last, onClose(), onFullscreen() }   returns { close(), key(name) }
+  // last: nothing is left of the video after these presentations
   function showPresentations(root, o) {
     ensureStyles();
     const list = o.list;
+    const media = global.MP4INT_MEDIA || {};
     let at = Math.max(0, Math.min(o.index || 0, list.length - 1));
     const inApp = !!global.mp4intApp; // the desktop app shows the site in a <webview>
     let closed = false;
+    let turn = 0;        // grows with every start, so that whatever belongs to an earlier one stops
+    let view = null, cover = null, fin = null, replay = null, watch = 0;
     const layer = el("div", "mi-pres");
     const bar = el("div", "mi-presbar");
     const area = el("div", "mi-presarea");
@@ -567,78 +622,232 @@
     const next = tool("המצגת הבאה", function () { go(at + 1); });
     bar.append(title);
     if (list.length > 1) bar.append(back, next);
-    const outside = tool("פתיחה בדפדפן", function () { global.open(presentationLink(list[at].url).url, "_blank", "noopener"); });
+    const browser = function () { global.open(presentationLink(list[at].url).url, "_blank", "noopener"); };
+    const outside = tool("פתיחה בדפדפן", browser);
     bar.append(tool("טעינה מחדש", function () { go(at); }), outside);
     if (o.onFullscreen) bar.append(tool("מסך מלא", o.onFullscreen));
     bar.append(tool("סגירת המצגת", close));
     layer.append(bar, area);
+    layer.tabIndex = -1;
     root.append(layer);
+    const wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
+    // ---- the loading screen
+    function openCover() {
+      if (cover) cover.remove();
+      cover = el("div", "mi-load");
+      const clip = function (src, loop) {
+        const c = document.createElement("video");
+        c.muted = true;
+        c.playsInline = true;
+        c.loop = loop;
+        c.preload = "auto";
+        if (src) c.src = src;
+        cover.append(c);
+        return c;
+      };
+      cover.loader = clip(media.loader, true);
+      cover.check = clip(media.success, false);
+      cover.check.style.opacity = 0;
+      cover.loader.play().catch(function () {});
+      layer.append(cover);
+      layer.focus({ preventScroll: true });
+    }
+    // text (and buttons) on the loading screen, instead of the animation when something is wrong
+    function say(text, buttons, keepAnimation) {
+      if (!cover) openCover();
+      cover.querySelectorAll(".mi-loadnote").forEach(function (n) { n.remove(); });
+      if (!keepAnimation) { cover.loader.style.opacity = 0; cover.check.style.opacity = 0; }
+      const n = el("div", "mi-loadnote" + (keepAnimation ? " mi-low" : ""));
+      if (text) n.append(el("p", null, text));
+      const r = el("div", "mi-finbtns");
+      buttons.forEach(function (b) { r.append(b); });
+      n.append(r);
+      cover.append(n);
+    }
+    // the check mark, then the loading screen fades away
+    async function ready(mine, keep) {
+      const c = cover;
+      c.querySelectorAll(".mi-loadnote").forEach(function (n) { n.remove(); });
+      const over = new Promise(function (r) { c.check.addEventListener("ended", r); });
+      await Promise.race([c.check.play().catch(function () {}), wait(1500)]);
+      c.loader.style.opacity = 0;
+      c.check.style.opacity = 1;
+      await Promise.race([over, wait(media.success ? 3000 : 0)]);
+      await wait(350);
+      if (closed || mine !== turn) return false;
+      c.loader.pause();
+      if (keep) return true;
+      cover = null;
+      c.classList.add("mi-gone");
+      setTimeout(function () { c.remove(); }, 500);
+      return true;
+    }
+
+    // ---- the end of a presentation, as in PowerPoint
+    function finish(key) {
+      if (closed || fin) return;
+      const more = at < list.length - 1;
+      const forward = function () { if (more) go(at + 1); else close(); };
+      const again = function () {
+        fin.remove();
+        fin = null;
+        if (replay) return replay();
+        if (view) view.focus();
+      };
+      const backKey = key === "ArrowLeft" ? "ArrowRight" : "ArrowLeft"; // right-to-left decks go back with the right arrow
+      fin = el("div", "mi-fin");
+      const inner = el("div");
+      const row = el("div", "mi-finbtns");
+      row.append(tool("חזרה למצגת", again), tool(more ? "למצגת הבאה" : o.last ? "סיום" : "להמשיך בסרטון", forward));
+      inner.append(el("h2", null, "סוף המצגת"), row, el("p", null, "רווח להמשך · חץ אחורה לחזרה למצגת"));
+      fin.append(inner);
+      fin.tabIndex = -1;
+      const since = Date.now();
+      fin.onkey = function (e) {
+        if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || Date.now() - since < 250) return;
+        const name = e.key;
+        if (name === " " || name === "Enter") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          forward();
+        } else if (name === backKey || name === "ArrowUp" || name === "PageUp" || name === "Backspace") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          again();
+        }
+      };
+      layer.append(fin);
+      if (view && view.blur) view.blur();
+      fin.focus({ preventScroll: true });
+    }
+    function onKey(e) { if (fin) fin.onkey(e); }
+    global.addEventListener("keydown", onKey, true);
+
+    // ---- showing
     function go(i) {
       at = Math.max(0, Math.min(i, list.length - 1));
+      const mine = ++turn;
+      clearInterval(watch);
+      if (fin) { fin.remove(); fin = null; }
+      view = null;
+      replay = null;
       const file = list[at].file ? o.asset(list[at].file) : null;
       const link = list[at].file ? { service: "PowerPoint" } : presentationLink(list[at].url);
       outside.hidden = !link.url;
       title.textContent = (list[at].title || link.service) + (list.length > 1 ? "  ·  " + (at + 1) + "/" + list.length : "");
       back.disabled = at === 0;
       next.disabled = at === list.length - 1;
-      const note = el("div", "mi-presnote", "טוען את המצגת…");
-      if (list[at].file) return showFile(file, note);
-      const view = el(inApp ? "webview" : "iframe", "mi-presview");
+      area.replaceChildren();
+      openCover();
+      if (list[at].file) showFile(file, mine);
+      else showLink(link, mine);
+    }
+
+    async function showLink(link, mine) {
+      const started = Date.now();
+      const live = function () { return !closed && mine === turn; };
+      const buttons = function () { return [tool("טעינה מחדש", function () { go(at); }), tool("פתיחה בדפדפן", browser), tool("סגירת המצגת", close)]; };
+      const v = view = el(inApp ? "webview" : "iframe", "mi-presview");
+      let dom = 0, failed = false;
       if (inApp) {
-        view.setAttribute("partition", "slides");
-        view.addEventListener("dom-ready", function () { note.remove(); view.focus(); });
-        view.addEventListener("did-fail-load", function (e) {
-          if (!e.isMainFrame || e.errorCode === -3) return; // -3: replaced by another page
-          note.textContent = "אי אפשר לטעון את המצגת. בדקו שיש חיבור לאינטרנט ולחצו \"טעינה מחדש\".";
-          view.remove();
-          area.append(note);
+        v.setAttribute("partition", "slides");
+        v.addEventListener("dom-ready", function () {
+          if (!dom) dom = Date.now();
+          v.executeJavaScript(WATCH_END).catch(function () {});
+        });
+        v.addEventListener("did-fail-load", function (e) {
+          if (!live() || !e.isMainFrame || e.errorCode === -3) return; // -3: replaced by another page
+          failed = true;
+          v.remove();
+          say("אי אפשר לטעון את המצגת. בדקו שיש חיבור לאינטרנט ולחצו \"טעינה מחדש\".", buttons());
         });
       } else {
-        view.allow = "autoplay; fullscreen; encrypted-media";
-        view.allowFullscreen = true;
-        view.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups allow-forms allow-presentation");
-        view.addEventListener("load", function () { note.remove(); view.focus(); });
+        v.allow = "autoplay; fullscreen; encrypted-media";
+        v.allowFullscreen = true;
+        v.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups allow-forms allow-presentation");
+        v.addEventListener("load", function () { dom = dom || Date.now(); });
       }
-      view.setAttribute("src", link.url);
-      area.replaceChildren(view, note);
+      v.setAttribute("src", link.url);
+      area.replaceChildren(v);
+
+      // ready: the page has been quiet for a moment (a page that never gets quiet is shown after 12 s)
+      let quiet = 0, slow = false;
+      while (live() && !failed) {
+        await wait(100);
+        const now = Date.now();
+        if (dom && inApp && v.isLoading()) quiet = 0;
+        else if (dom && !quiet) quiet = now;
+        if (now - started > 1200 && dom && ((quiet && now - quiet > 900) || now - dom > 12000)) break;
+        if (!slow && now - started > 15000) {
+          slow = true;
+          say("הטעינה לוקחת יותר זמן מהרגיל", buttons(), true);
+        }
+      }
+      if (!live() || failed || !(await ready(mine))) return;
+      v.focus();
+      if (!inApp) return; // a web page cannot see inside another site: there the viewer closes it
+      watch = setInterval(async function () {
+        if (fin || !live()) return;
+        try {
+          const key = await v.executeJavaScript("window.__miEnd&&__miEnd.end?(__miEnd.end=false,__miEnd.key||'click'):''");
+          if (key && live()) finish(key);
+        } catch (e) { /* the page is changing */ }
+      }, 200);
     }
 
     // A PowerPoint file runs as a slide show in PowerPoint itself, so every effect is the real one.
-    async function showFile(file, note) {
-      const mine = at;
-      area.replaceChildren(note);
-      const say = function (text, label, on) {
-        if (closed || mine !== at) return;
-        const inner = el("div");
-        inner.append(el("p", null, text));
-        if (label) inner.append(tool(label, on));
-        note.replaceChildren(inner);
-      };
-      if (!file) return say("קובץ המצגת חסר");
+    async function showFile(file, mine) {
+      const live = function () { return !closed && mine === turn; };
+      const shut = function () { return tool("סגירת המצגת", close); };
+      if (!file) return say("קובץ המצגת חסר", [shut()]);
       if (!inApp) {
-        return say("הדפדפן לא יכול להציג קובץ PowerPoint. אפשר להוריד אותו, או לפתוח את הסרטון בתוכנת Interactive MP4 Player.", "הורדת המצגת", function () {
+        return say("הדפדפן לא יכול להציג קובץ PowerPoint. אפשר להוריד אותו, או לפתוח את הסרטון בתוכנת Interactive MP4 Player.", [tool("הורדת המצגת", function () {
           const a = el("a");
           a.href = file.url;
           a.download = file.name;
           a.click();
-        });
+        }), shut()]);
       }
+      const again = function () { go(at); };
+      replay = again;
       try {
         const bytes = new Uint8Array(await (await fetch(file.url)).arrayBuffer());
+        await wait(1500);
+        if (!live() || !(await ready(mine, true))) return;
+        // the slide show covers this window; when the viewer is back here, it is over
+        let away = false, timer = 0;
+        const left = function () { away = true; clearTimeout(timer); };
+        const returned = function () {
+          if (!away) return;
+          timer = setTimeout(function () { // PowerPoint may hand the focus over for a moment while it starts
+            if (document.hasFocus() && live()) { stop(); finish(""); }
+          }, 700);
+        };
+        const stop = function () {
+          clearTimeout(timer);
+          global.removeEventListener("blur", left);
+          global.removeEventListener("focus", returned);
+        };
+        global.addEventListener("blur", left);
+        global.addEventListener("focus", returned);
         const how = await global.mp4intApp.showFile(file.name, bytes);
-        if (how === "macros") say("המצגת מכילה מאקרו ולכן לא נפתחה");
-        else if (how === "none") say("לא נמצאה במחשב תוכנה שמציגה PowerPoint");
-        else say("המצגת נפתחה ב-PowerPoint. בסיום חזרו לכאן.", "הצגה שוב", function () { go(at); });
+        if (!live()) return stop();
+        if (how === "macros" || how === "none") stop();
+        if (how === "macros") say("המצגת מכילה מאקרו ולכן לא נפתחה", [shut()]);
+        else if (how === "none") say("לא נמצאה במחשב תוכנה שמציגה PowerPoint", [shut()]);
+        else say("המצגת נפתחה ב-PowerPoint. בסיום חזרו לכאן.", [tool("הצגה שוב", function () { stop(); again(); }), tool("סיום המצגת", function () { stop(); finish(""); })]);
       } catch (e) {
         console.error(e);
-        say("לא הצלחתי לפתוח את המצגת", "הצגה שוב", function () { go(at); });
+        if (live()) say("לא הצלחתי לפתוח את המצגת", [tool("הצגה שוב", again), shut()]);
       }
     }
 
     function close() {
       if (closed) return;
       closed = true;
+      clearInterval(watch);
+      global.removeEventListener("keydown", onKey, true);
       layer.remove();
       if (o.onClose) o.onClose();
     }

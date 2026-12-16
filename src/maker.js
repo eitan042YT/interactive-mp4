@@ -345,7 +345,7 @@
   function openSlides(list, done) {
     if (slides) slides.close();
     v.pause();
-    slides = MP4INT.showPresentations($("#stage"), { list: list, asset: asset, onClose: function () { slides = null; if (done) done(); } });
+    slides = MP4INT.showPresentations($("#stage"), { list: list, asset: asset, last: !done, onClose: function () { slides = null; if (done) done(); } });
   }
 
   // a new presentation in the middle of the video, at the playhead; what it shows is chosen in the tab
