@@ -34,9 +34,22 @@ jobs:
         if: runner.os == 'macOS'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        # hdiutil sometimes cannot eject the disk image ("Resource busy"): no Spotlight, and up to 4 tries
         run: |
-          MP4INT_MODE=player npx electron-builder --config electron-builder.config.js --mac --publish never
-          MP4INT_MODE=maker npx electron-builder --config electron-builder.config.js --mac --publish never
+          sudo mdutil -a -i off || true
+          package() {
+            for try in 1 2 3 4; do
+              if MP4INT_MODE=$1 npx electron-builder --config electron-builder.config.js --mac --publish never; then return 0; fi
+              echo "packaging the $1 failed (try $try)"
+              for d in /Volumes/Interactive*; do [ -e "$d" ] && hdiutil detach -force "$d" || true; done
+              sleep 10
+            done
+            return 1
+          }
+          package player
+          package maker
+          ls -la dist/*.dmg
+          for d in dist/*.dmg; do hdiutil verify "$d"; done
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
