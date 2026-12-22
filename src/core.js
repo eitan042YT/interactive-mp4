@@ -626,7 +626,16 @@
     const outside = tool("פתיחה בדפדפן", browser);
     bar.append(tool("טעינה מחדש", function () { go(at); }), outside);
     if (o.onFullscreen) bar.append(tool("מסך מלא", o.onFullscreen));
-    bar.append(tool("סגירת המצגת", close));
+    // web pages keep their sign-in on this computer; this removes it
+    const signOut = tool("התנתקות ומחיקת החשבון", async function () {
+      if (!global.confirm("להתנתק ולמחוק מהמחשב את החשבונות שנשמרו לדפי אינטרנט?")) return;
+      await global.mp4intApp.webSignOut();
+      go(at);
+    });
+    signOut.hidden = true;
+    bar.append(signOut);
+    const shut = tool("סגירת המצגת", close);
+    bar.append(shut);
     layer.append(bar, area);
     layer.tabIndex = -1;
     root.append(layer);
@@ -735,6 +744,9 @@
       const file = list[at].file ? o.asset(list[at].file) : null;
       const link = list[at].file ? { service: "PowerPoint" } : presentationLink(list[at].url);
       outside.hidden = !link.url;
+      // a web page (a quiz site, a game...) has no "last slide": the viewer closes it
+      shut.textContent = list[at].web ? "סגירה והמשך" : "סגירת המצגת";
+      signOut.hidden = !(inApp && list[at].web && global.mp4intApp.webSignOut);
       title.textContent = (list[at].title || link.service) + (list.length > 1 ? "  ·  " + (at + 1) + "/" + list.length : "");
       back.disabled = at === 0;
       next.disabled = at === list.length - 1;
@@ -747,20 +759,23 @@
     async function showLink(link, mine) {
       const started = Date.now();
       const live = function () { return !closed && mine === turn; };
-      const buttons = function () { return [tool("טעינה מחדש", function () { go(at); }), tool("פתיחה בדפדפן", browser), tool("סגירת המצגת", close)]; };
+      const web = !!list[at].web;
+      const buttons = function () { return [tool("טעינה מחדש", function () { go(at); }), tool("פתיחה בדפדפן", browser), tool(web ? "סגירה והמשך" : "סגירת המצגת", close)]; };
       const v = view = el(inApp ? "webview" : "iframe", "mi-presview");
       let dom = 0, failed = false;
       if (inApp) {
-        v.setAttribute("partition", "slides");
+        // a web page keeps its sign-in between runs (a quiz site needs an account); a presentation keeps nothing
+        v.setAttribute("partition", web ? "persist:web" : "slides");
+        if (web) v.setAttribute("allowpopups", "");
         v.addEventListener("dom-ready", function () {
           if (!dom) dom = Date.now();
-          v.executeJavaScript(WATCH_END).catch(function () {});
+          if (!web) v.executeJavaScript(WATCH_END).catch(function () {});
         });
         v.addEventListener("did-fail-load", function (e) {
           if (!live() || !e.isMainFrame || e.errorCode === -3) return; // -3: replaced by another page
           failed = true;
           v.remove();
-          say("אי אפשר לטעון את המצגת. בדקו שיש חיבור לאינטרנט ולחצו \"טעינה מחדש\".", buttons());
+          say(web ? "אי אפשר לטעון את הדף. בדקו שיש חיבור לאינטרנט ולחצו \"טעינה מחדש\"." : "אי אפשר לטעון את המצגת. בדקו שיש חיבור לאינטרנט ולחצו \"טעינה מחדש\".", buttons());
         });
       } else {
         v.allow = "autoplay; fullscreen; encrypted-media";
@@ -786,7 +801,7 @@
       }
       if (!live() || failed || !(await ready(mine))) return;
       v.focus();
-      if (!inApp) return; // a web page cannot see inside another site: there the viewer closes it
+      if (!inApp || web) return; // a web page cannot see inside another site: there the viewer closes it
       watch = setInterval(async function () {
         if (fin || !live()) return;
         try {

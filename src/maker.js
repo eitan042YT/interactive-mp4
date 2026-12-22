@@ -384,11 +384,12 @@
       const check = function () {
         if (p.file) return void (status.textContent = "✓ PowerPoint  ·  " + (A.get(p.file) || {}).name);
         const link = MP4INT.presentationLink(p.url);
-        status.textContent = !p.url.trim() ? "" : link ? "✓ " + link.service : "זה לא קישור תקין";
+        status.textContent = !p.url.trim() ? "" : !link ? "זה לא קישור תקין" : p.web ? "✓ " + new URL(link.url).hostname.replace(/^www\./, "") : "✓ " + link.service;
       };
       const url = textInput(p.url, function (x) { p.url = x; dirty = true; check(); }, "https://");
       url.dir = "ltr";
-      if (!p.file) card.append(row("קישור", url, button("או קובץ PowerPoint", async function () {
+      if (p.web) card.append(el("p", "hint", "דף אינטרנט"), row("קישור", url));
+      else if (!p.file) card.append(row("קישור", url, button("או קובץ PowerPoint", async function () {
         const f = await pickSlidesFile();
         if (!f) return;
         p.file = f.id;
@@ -406,7 +407,7 @@
       if (middle) card.append(timeRow("זמן ההצגה", p.time, function (t) { p.time = t; changed(); }));
       card.append(row("שם (לא חובה)", textInput(p.title, function (x) { p.title = x; dirty = true; })), status);
       const tools = el("div", "row");
-      tools.append(button("▶ תצוגת המצגת", function () {
+      tools.append(button(p.web ? "▶ תצוגת הדף" : "▶ תצוגת המצגת", function () {
         if (!p.file && !MP4INT.presentationLink(p.url)) return toast("זה לא קישור תקין");
         openSlides([p]);
       }, "small"));
@@ -428,6 +429,14 @@
       const inputs = t.querySelectorAll(".anscard:last-of-type input");
       if (inputs[0]) inputs[0].focus();
     }, "primary"));
+    t.append(" ", button("+ הוספת דף אינטרנט", function () {
+      if (!hasVideo()) return toast("קודם פותחים סרטון");
+      P.presentations.push({ url: "", title: "", web: true });
+      changed();
+      renderSlides();
+      const inputs = t.querySelectorAll(".anscard:last-of-type input");
+      if (inputs[0]) inputs[0].focus();
+    }));
     t.append(" ", button("+ העלאת קובץ PowerPoint", async function () {
       if (!hasVideo()) return toast("קודם פותחים סרטון");
       const f = await pickSlidesFile();
@@ -437,6 +446,8 @@
       renderSlides();
     }));
     t.append(el("p", "hint", "קובץ PowerPoint נשמר בתוך קובץ ה-mp4int ומוצג במצב מצגת ב-PowerPoint שבמחשב, עם כל האפקטים והמעברים, גם בלי אינטרנט."));
+    t.append(el("p", "hint", "דף אינטרנט הוא כל קישור שנפתח בדפדפן, למשל חידון Kahoot. הוא נפתח בתוך הנגן, באמצע הסרטון או אחריו, והסרטון ממשיך כשסוגרים אותו."));
+    t.append(el("p", "hint", "דף אינטרנט שומר את הכניסה לחשבון במחשב הזה, כדי שלא תצטרכו להתחבר בכל פעם. הכפתור \"התנתקות ומחיקת החשבון\" שבסרגל מוחק אותה."));
     t.append(el("p", "hint", "מצגת מקישור נטענת מהאתר שלה, ולכן צריך אינטרנט בזמן ההצגה. ודאו שהשיתוף שלה פתוח לכל מי שיש לו את הקישור."));
   }
 
