@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld("mp4intApp", {
   pickSave: (defaultName) => ipcRenderer.invoke("pick-save", defaultName),
   save: (target, parts) => ipcRenderer.invoke("save", target, parts),
   showFile: (name, bytes) => ipcRenderer.invoke("show-file", name, bytes),
+  webSignOut: () => ipcRenderer.invoke("web-sign-out"),
   onProgress: (callback) => ipcRenderer.on("save-progress", (e, fraction) => callback(fraction)),
   onOpenPath: (callback) => ipcRenderer.on("open-path", (e, path) => callback(path)),
 });

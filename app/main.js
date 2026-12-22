@@ -131,9 +131,21 @@ function createWindow() {
     if (!/^https:\/\//i.test(params.src || "")) e.preventDefault();
   });
   win.webContents.on("did-attach-webview", (e, guest) => {
+    const isWeb = guest.session === session.fromPartition("persist:web");
     guest.setWindowOpenHandler(({ url }) => {
+      // a web page may open a sign-in window ("continue with Google"): it stays in the same session,
+      // with the same limits as the page itself. Anything else opens in the real browser.
+      if (isWeb && /^https:\/\//i.test(url)) {
+        return { action: "allow", overrideBrowserWindowOptions: { parent: win, width: 520, height: 700, autoHideMenuBar: true, title: TITLE,
+          webPreferences: { partition: "persist:web", sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false } } };
+      }
       if (/^https?:/i.test(url)) shell.openExternal(url);
       return { action: "deny" };
+    });
+    guest.on("did-create-window", (child) => {
+      child.setMenu(null);
+      child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      child.webContents.on("will-navigate", (ev, url) => { if (!/^https:\/\//i.test(url)) ev.preventDefault(); });
     });
     guest.on("will-navigate", (ev, url) => { if (!/^https:\/\//i.test(url)) ev.preventDefault(); });
     // F11 and Esc work while the presentation has the keyboard
@@ -168,6 +180,12 @@ app.whenReady().then(() => {
   const slides = session.fromPartition("slides"); // the presentations' own session, not kept on disk
   slides.setPermissionRequestHandler((wc, permission, callback) => callback(false));
   slides.setPermissionCheckHandler(() => false);
+  // web pages (a quiz site...): the sign-in is kept on this computer; still no access to the computer.
+  // Sign-in pages refuse programs they do not know, so the page sees an ordinary Chrome.
+  const web = session.fromPartition("persist:web");
+  web.setPermissionRequestHandler((wc, permission, callback) => callback(permission === "fullscreen"));
+  web.setPermissionCheckHandler((wc, permission) => permission === "fullscreen");
+  web.setUserAgent(web.getUserAgent().replace(/\s(?!Chrome\/|Safari\/|AppleWebKit\/)[\w.-]+\/[\w.]+/g, ""));
   session.defaultSession.protocol.handle("mp4int", serveClip);
   createWindow();
 });
@@ -208,6 +226,14 @@ function launch(exe, args) {
     child.once("spawn", () => { child.unref(); resolve(true); });
   });
 }
+
+// Forgets every sign-in kept for web pages (cookies, storage, cache): the accounts are removed from this computer.
+ipcMain.handle("web-sign-out", async () => {
+  const web = session.fromPartition("persist:web");
+  await web.clearStorageData();
+  await web.clearCache();
+  return true;
+});
 
 ipcMain.handle("show-file", async (event, name, bytes) => {
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
